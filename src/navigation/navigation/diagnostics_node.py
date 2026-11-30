@@ -177,6 +177,8 @@ class DiagnosticsNode(Node):
             "success": response.success,
             "checked_at_s": now,
         }
+        if details:
+            result["failed_checks"] = details
         if authorization_token is not None:
             result["authorization_token"] = authorization_token
         self.preflight_result_pub.publish(String(data=json.dumps(result)))

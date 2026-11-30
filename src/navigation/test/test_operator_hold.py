@@ -33,7 +33,7 @@ def make_mission():
     )
     node._health_ok = lambda: True
     node._hold = lambda: None
-    node._transition = lambda state: setattr(node, "state", state)
+    node._transition = lambda state, reason="", warning=False: setattr(node, "state", state)
 
     for method in methods:
         setattr(node, method.name, MethodType(scope[method.name], node))

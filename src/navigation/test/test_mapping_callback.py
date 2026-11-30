@@ -49,7 +49,7 @@ def mission_methods(**overrides):
     node.get_logger = lambda: SimpleNamespace(debug=lambda *args, **kw: None)
     node._publish_grid = lambda: node.published.append((node.grid_origin, dict(node.grid.occupied)))
     node._publish_path = lambda: node.path_published.append(node.path)
-    node._transition = lambda state: setattr(node, 'state', state)
+    node._transition = lambda state, reason="", warning=False: setattr(node, 'state', state)
     # _tick constructs its handler table even while testing one branch.
     for name in ['_preflight', '_takeoff', '_approach', '_landing_check',
                  '_recover_from_hold', '_wait_for_landing']:

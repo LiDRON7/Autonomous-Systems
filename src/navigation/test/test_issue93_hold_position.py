@@ -26,6 +26,10 @@ def mission():
                            takeoff_point=None, landing_check_point=None,
                            yaw=0., offboard_warmup=0, landing_confirmations=0,
                            state_started=10., now=10., targets=[], commands=[], aborts=[])
+    node.status_messages = []
+    node._publish_status = lambda reason="", warning=False: (
+        node.status_messages.append((reason, warning))
+    )
     node.start_authorization_token = None
     node.start_authorization_issued_at = None
     node.start_authorization_deadline = None
