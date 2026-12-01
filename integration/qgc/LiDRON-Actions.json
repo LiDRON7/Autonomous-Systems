@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "fileType": "MavlinkActions",
+  "actions": [
+    {
+      "label": "Check",
+      "description": "Run the autonomy preflight check and read the complete LIDRON_CHECK result in vehicle messages.",
+      "mavCmd": 31010,
+      "compId": 192,
+      "param1": 0,
+      "param2": 0,
+      "param3": 0,
+      "param4": 0,
+      "param5": 0,
+      "param6": 0,
+      "param7": 0
+    },
+    {
+      "label": "Start",
+      "description": "Start a new autonomous mission through the bridge's automatic preflight sequence. Do not use this to resume HOLD.",
+      "mavCmd": 31011,
+      "compId": 192,
+      "param1": 0,
+      "param2": 0,
+      "param3": 0,
+      "param4": 0,
+      "param5": 0,
+      "param6": 0,
+      "param7": 0
+    },
+    {
+      "label": "Pause",
+      "description": "Pause the active autonomous mission through the bridge. Confirm LIDRON_STATE:HOLD; do not use QGC's native Pause or Hold.",
+      "mavCmd": 31012,
+      "compId": 192,
+      "param1": 0,
+      "param2": 0,
+      "param3": 0,
+      "param4": 0,
+      "param5": 0,
+      "param6": 0,
+      "param7": 0
+    },
+    {
+      "label": "Resume",
+      "description": "Resume a mission in HOLD through the bridge. Healthy inputs and a clear path are still required before navigation resumes.",
+      "mavCmd": 31013,
+      "compId": 192,
+      "param1": 0,
+      "param2": 0,
+      "param3": 0,
+      "param4": 0,
+      "param5": 0,
+      "param6": 0,
+      "param7": 0
+    },
+    {
+      "label": "Abort",
+      "description": "Request mission abort and controlled landing through the bridge. Confirm ABORT, then actual landing and disarming.",
+      "mavCmd": 31014,
+      "compId": 192,
+      "param1": 0,
+      "param2": 0,
+      "param3": 0,
+      "param4": 0,
+      "param5": 0,
+      "param6": 0,
+      "param7": 0
+    }
+  ]
+}
