@@ -1,6 +1,8 @@
 float64 latitude
 float64 longitude
 float64 altitude
+# Ignore altitude and fly at the configured autonomy cruise height.
+bool use_cruise_altitude
 ---
 bool accepted
 string message
