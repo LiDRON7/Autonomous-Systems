@@ -78,8 +78,8 @@ def node(monkeypatch):
         "rclpy.node": {"Node": FakeNode},
         "rclpy.qos": {
             "QoSProfile": SimpleNamespace,
-            "ReliabilityPolicy": SimpleNamespace(BEST_EFFORT=1),
-            "DurabilityPolicy": SimpleNamespace(VOLATILE=1),
+            "ReliabilityPolicy": SimpleNamespace(BEST_EFFORT=1, RELIABLE=2),
+            "DurabilityPolicy": SimpleNamespace(VOLATILE=1, TRANSIENT_LOCAL=2),
             "HistoryPolicy": SimpleNamespace(KEEP_LAST=1),
         },
         "geometry_msgs.msg": {"PoseStamped": SimpleNamespace},

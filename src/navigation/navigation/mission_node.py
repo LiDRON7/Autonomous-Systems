@@ -71,7 +71,15 @@ class MissionNode(Node):
             VehicleCommand, "/fmu/in/vehicle_command", px4_qos
         )
         self.state_pub = self.create_publisher(String, "/autonomy/state", 10)
-        self.status_pub = self.create_publisher(String, "/autonomy/status", 10)
+        status_qos = QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.status_pub = self.create_publisher(
+            String, "/autonomy/status", status_qos
+        )
         self.path_pub = self.create_publisher(Path, "/autonomy/path", 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, "/autonomy/occupancy_grid", 10)
         self.create_subscription(
@@ -216,12 +224,24 @@ class MissionNode(Node):
             "reason": reason,
             "severity": "WARNING" if warning else "INFO",
         }
+        if payload == getattr(self, "_last_status", None):
+            return
+
         self.status_pub.publish(String(data=json.dumps(payload)))
+        self._last_status = payload
 
     def _transition(
         self, state: MissionState, reason: str = "", warning: bool = False
     ) -> None:
         if state == self.state:
+            if reason:
+                self._publish_status(
+                    reason,
+                    warning or state in {
+                        MissionState.HOLD,
+                        MissionState.ABORT,
+                    },
+                )
             return
         if not can_transition(self.state, state):
             raise RuntimeError(f"invalid mission transition: {self.state.value} -> {state.value}")
@@ -657,6 +677,8 @@ class MissionNode(Node):
     def _tick(self) -> None:
         self._refresh_grid()
         self.state_pub.publish(String(data=self.state.value))
+        if getattr(self, "_last_status", None) is None:
+            self._publish_status()
         if self.state == MissionState.PILOT_OVERRIDE:
             return
         if self.state in ACTIVE_STATES:
