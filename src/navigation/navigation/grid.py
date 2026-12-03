@@ -57,10 +57,6 @@ class RollingGrid:
             self.observations = dict(newest[:self.max_observations])
         # Inflate each cell once, not each point: per point it was 5000 x 81 steps 25 times a second
         # and starved the Pi's mission loop down to 4 Hz in flight (2026-11-20 log).
-        cells: dict[Cell, float] = {}
-        for point, stamp in self.observations.items():
-            cell = self.to_cell(point, origin)
-            cells[cell] = max(stamp, cells.get(cell, stamp))
         radius = math.ceil(self.inflation_m / self.resolution)
         kernel = [
             (dx, dy)
@@ -71,9 +67,13 @@ class RollingGrid:
         width = self.width
         # Newest stamp per cell on a padded array, then the margin as a max filter: one numpy op per kernel offset.
         stamps = np.full((width + 2 * radius, width + 2 * radius), -np.inf)
-        for (x, y), stamp in cells.items():
-            if -radius <= x < width + radius and -radius <= y < width + radius:
-                stamps[x + radius, y + radius] = stamp
+        if self.observations:
+            # Same floor as to_cell, for every point at once: the per-point Python loop cost the Pi ~10 ms a tick.
+            points = np.array(list(self.observations), dtype=float)
+            cells = np.floor((points - origin) / self.resolution).astype(np.int64) + radius
+            inside = ((cells >= 0) & (cells < width + 2 * radius)).all(axis=1)
+            seen = np.fromiter(self.observations.values(), float, len(self.observations))
+            np.maximum.at(stamps, (cells[inside, 0], cells[inside, 1]), seen[inside])
         inflated = np.full((width, width), -np.inf)
         for dx, dy in kernel:
             np.maximum(inflated, stamps[radius - dx:radius - dx + width, radius - dy:radius - dy + width], out=inflated)
