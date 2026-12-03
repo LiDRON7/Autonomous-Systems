@@ -99,7 +99,8 @@ def statistical_outlier_removal(
     cloud = finite_points(points)
     if len(cloud) <= mean_k or mean_k < 1:
         return cloud
-    distances, _ = cKDTree(cloud).query(cloud, k=mean_k + 1)
+    # All cores: on the Pi this query is most of a LiDAR frame, and it blocks the depth obstacle check meanwhile.
+    distances, _ = cKDTree(cloud).query(cloud, k=mean_k + 1, workers=-1)
     average_distances = distances[:, 1:].mean(axis=1)
     distance_limit = average_distances.mean() + threshold * average_distances.std()
     return cloud[average_distances <= distance_limit]
