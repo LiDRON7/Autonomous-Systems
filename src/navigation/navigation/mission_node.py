@@ -100,8 +100,9 @@ class MissionNode(Node):
         self.create_subscription(
             VehicleCommandAck, "/fmu/out/vehicle_command_ack", self._on_command_ack, px4_qos
         )
+        # Queue of 1: after a slow tick the map takes the newest frame, not ten old ones.
         self.create_subscription(
-            PointCloud2, "/oakd/depth/points", self._on_depth_points, 10
+            PointCloud2, "/oakd/depth/points", self._on_depth_points, 1
         )
         self.create_subscription(
             Bool, "/perception/obstacle_detected", self._on_obstacle, 10

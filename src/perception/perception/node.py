@@ -58,11 +58,12 @@ class PerceptionNode(Node):
         self.landing_pub = self.create_publisher(String, "/landing/assessment", 10)
         self.ground_pub = self.create_publisher(PointCloud2, "/landing/ground_points", 10)
         self.non_ground_pub = self.create_publisher(PointCloud2, "/landing/non_ground_points", 10)
+        # Queue of 1: a slow LiDAR frame must not leave old depth images waiting for the obstacle check.
         self.create_subscription(
-            Image, str(self.get_parameter("depth_topic").value), self._on_depth, 10
+            Image, str(self.get_parameter("depth_topic").value), self._on_depth, 1
         )
         self.create_subscription(
-            PointCloud2, str(self.get_parameter("lidar_topic").value), self._on_lidar, 10
+            PointCloud2, str(self.get_parameter("lidar_topic").value), self._on_lidar, 1
         )
 
     def _value(self, name: str, overrides: dict | None):
