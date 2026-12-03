@@ -4,6 +4,7 @@ This checks callback/planning/timer wiring without importing unavailable ROS pac
 It does not replace ROS integration or verify the incoming cloud convention.
 """
 import ast
+import json
 import os
 from itertools import chain
 from pathlib import Path
@@ -22,11 +23,11 @@ def mission_methods(**overrides):
     tree = ast.parse(source.read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in {
-        '_on_depth_points', '_refresh_grid', '_plan', '_planning_goal', '_tick',
+        '_on_depth_points', '_refresh_grid', '_plan', '_planning_goal', '_tick', '_publish_status',
         '_navigate', '_hold', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh',
     }]
     module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *methods], type_ignores=[])
-    scope = dict(np=np, math=__import__("math"), point_cloud2=SimpleNamespace(read_points_numpy=lambda msg, **kw: msg.points),
+    scope = dict(json=json, np=np, math=__import__("math"), point_cloud2=SimpleNamespace(read_points_numpy=lambda msg, **kw: msg.points),
                  depth_points_to_world=depth_points_to_world, astar=astar, simplify=simplify,
                  chain=chain, escape_leg_clear=escape_leg_clear,
                  find_escape_target=find_escape_target, data_is_fresh=data_is_fresh,
@@ -42,6 +43,9 @@ def mission_methods(**overrides):
                            obstacle_detected=False,
                            align_detour=False, setpoints=[],
                            state_pub=SimpleNamespace(publish=lambda msg: None))
+    node.status_pub = SimpleNamespace(
+        publish=lambda msg: None
+    )
     node._flight_z = lambda: node.destination[2]
     node._now = lambda: node.now
     node._setpoint = lambda *target: node.setpoints.append(target)
@@ -49,7 +53,7 @@ def mission_methods(**overrides):
     node.get_logger = lambda: SimpleNamespace(debug=lambda *args, **kw: None)
     node._publish_grid = lambda: node.published.append((node.grid_origin, dict(node.grid.occupied)))
     node._publish_path = lambda: node.path_published.append(node.path)
-    node._transition = lambda state: setattr(node, 'state', state)
+    node._transition = lambda state, reason="", warning=False: setattr(node, 'state', state)
     # _tick constructs its handler table even while testing one branch.
     for name in ['_preflight', '_takeoff', '_approach', '_landing_check',
                  '_recover_from_hold', '_wait_for_landing']:

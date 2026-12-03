@@ -32,7 +32,7 @@ def mission(require_lidar, **state):
     node.get_parameter = lambda name: SimpleNamespace(value=parameters[name])
     node._setpoint = lambda *args: None
     node._command = node.commands.append
-    node._transition = lambda target: setattr(node, 'state', target)
+    node._transition = lambda target, reason="", warning=False: setattr(node, 'state', target)
     for method in methods:
         setattr(node, method.name, MethodType(scope[method.name], node))
     return node

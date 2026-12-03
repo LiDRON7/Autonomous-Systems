@@ -131,6 +131,10 @@ def mission():
     node = NS(time=100.0, preflight_passed_at=None, state=MissionState.IDLE,
               destination=(1, 0, -5), original_destination=(1, 0, -5), path=[])
     node._now = lambda: node.time
+    node.status_messages = []
+    node._publish_status = lambda reason="", warning=False: (
+        node.status_messages.append((reason, warning))
+    )
     node.start_authorization_token = None
     node.start_authorization_issued_at = None
     node.start_authorization_deadline = None

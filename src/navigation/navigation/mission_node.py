@@ -71,6 +71,15 @@ class MissionNode(Node):
             VehicleCommand, "/fmu/in/vehicle_command", px4_qos
         )
         self.state_pub = self.create_publisher(String, "/autonomy/state", 10)
+        status_qos = QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.status_pub = self.create_publisher(
+            String, "/autonomy/status", status_qos
+        )
         self.path_pub = self.create_publisher(Path, "/autonomy/path", 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, "/autonomy/occupancy_grid", 10)
         self.create_subscription(
@@ -210,8 +219,30 @@ class MissionNode(Node):
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
 
-    def _transition(self, state: MissionState) -> None:
+    def _publish_status(self, reason: str = "", warning: bool = False) -> None:
+        payload = {
+            "state": self.state.value,
+            "reason": reason,
+            "severity": "WARNING" if warning else "INFO",
+        }
+        if payload == getattr(self, "_last_status", None):
+            return
+
+        self.status_pub.publish(String(data=json.dumps(payload)))
+        self._last_status = payload
+
+    def _transition(
+        self, state: MissionState, reason: str = "", warning: bool = False
+    ) -> None:
         if state == self.state:
+            if reason:
+                self._publish_status(
+                    reason,
+                    warning or state in {
+                        MissionState.HOLD,
+                        MissionState.ABORT,
+                    },
+                )
             return
         if not can_transition(self.state, state):
             raise RuntimeError(f"invalid mission transition: {self.state.value} -> {state.value}")
@@ -227,6 +258,11 @@ class MissionNode(Node):
             self.landing_check_point = self.position
         if state == MissionState.HOLD and self.position:
             self.hold_point = self.position
+
+        self._publish_status(
+            reason,
+            warning or state in {MissionState.HOLD, MissionState.ABORT},
+        )
 
     def _on_position(self, msg: VehicleLocalPosition) -> None:
         if not (getattr(msg, "xy_valid", True) and getattr(msg, "z_valid", True)):
@@ -257,7 +293,7 @@ class MissionNode(Node):
 
     def _pilot_takeover(self, nav_state: int) -> None:
         """Relinquish autonomy without asking PX4 to land or change modes."""
-        self._transition(MissionState.PILOT_OVERRIDE)
+        self._transition(MissionState.PILOT_OVERRIDE, "pilot took control", warning=True)
         self.mission_started = None
         self.offboard_warmup = 0
         self.path.clear()
@@ -431,6 +467,22 @@ class MissionNode(Node):
             checked_at = float(result["checked_at_s"])
 
             if (
+                result["success"] is False
+                and math.isfinite(checked_at)
+                and 0.0 <= self._now() - checked_at <= 30.0
+            ):
+                checks = result.get("failed_checks", [])
+                reason = "preflight failed"
+                if isinstance(checks, list):
+                    details = "; ".join(
+                        item for item in checks
+                        if isinstance(item, str) and item
+                    )
+                    if details:
+                        reason = f"preflight failed: {details}"
+                self._publish_status(reason, warning=True)
+
+            if (
                 result["success"] is True
                 and math.isfinite(checked_at)
                 and 0.0 <= self._now() - checked_at <= 30.0
@@ -530,7 +582,7 @@ class MissionNode(Node):
             response.success, response.message = False, "mission is not active"
             return response
         self.operator_hold = True
-        self._transition(MissionState.HOLD)
+        self._transition(MissionState.HOLD, "operator requested pause")
         response.success, response.message = True, "mission holding"
         return response
 
@@ -618,7 +670,7 @@ class MissionNode(Node):
                 response.message = "no active mission"
             return response
         self._command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-        self._transition(MissionState.ABORT)
+        self._transition(MissionState.ABORT, "operator requested abort")
         response.success, response.message = True, "controlled landing requested"
         return response
 
@@ -632,6 +684,8 @@ class MissionNode(Node):
     def _tick(self) -> None:
         self._refresh_grid()
         self.state_pub.publish(String(data=self.state.value))
+        if getattr(self, "_last_status", None) is None:
+            self._publish_status()
         if self.state == MissionState.PILOT_OVERRIDE:
             return
         if self.state in ACTIVE_STATES:
@@ -645,7 +699,7 @@ class MissionNode(Node):
             return
         if self.state in ACTIVE_STATES and not self._health_ok():
             if self.state != MissionState.PREFLIGHT:
-                self._transition(MissionState.HOLD)
+                self._transition(MissionState.HOLD, "required sensor data stale")
             self._hold()
             if self._now() - self.state_started > float(self.get_parameter("hold_timeout_s").value):
                 self._safe_abort("required data timed out")
@@ -727,7 +781,7 @@ class MissionNode(Node):
         self.hold_point = self.position
         if not self.path:
             self._hold()
-            self._transition(MissionState.HOLD)
+            self._transition(MissionState.HOLD, "no safe path found")
             return
         self.align_detour = (
             self.obstacle_detected or self.escaping_buffer
@@ -765,7 +819,7 @@ class MissionNode(Node):
             self.align_detour = True
             self.hold_point = self.position
             self._hold()
-            self._transition(MissionState.REPLANNING)
+            self._transition(MissionState.REPLANNING, "obstacle detected")
             return
         if self.path_index >= len(self.path):
             if self.escaping_buffer:
@@ -788,7 +842,7 @@ class MissionNode(Node):
             if not escape_leg_clear(self.position[:2], (north, east), obstacles, self.grid):
                 self.hold_point = self.position
                 self._hold()
-                self._transition(MissionState.HOLD)
+                self._transition(MissionState.HOLD, "unsafe escape path")
                 return
         yaw = math.atan2(east - self.position[1], north - self.position[0])
         if self.align_detour and not self._detour_ready(yaw):
@@ -796,7 +850,7 @@ class MissionNode(Node):
         if self.escaping_buffer and not self._obstacle_reading_fresh():
             self.hold_point = self.position
             self._hold()
-            self._transition(MissionState.HOLD)
+            self._transition(MissionState.HOLD, "obstacle data stale")
             return
         self._setpoint(north, east, target_z, yaw)
         reached = math.dist(self.position[:2], (north, east)) <= tolerance
@@ -848,7 +902,11 @@ class MissionNode(Node):
             self.original_destination[1] + dy,
             self.original_destination[2],
         )
-        self._transition(MissionState.PLANNING)
+        self._transition(
+            MissionState.PLANNING,
+            f"landing spot unsafe, trying spot {self.search_index} of {limit}",
+            warning=True,
+        )
         return True
 
     def _recover_from_hold(self) -> None:
@@ -860,7 +918,7 @@ class MissionNode(Node):
         # PX4 1.15 does not publish vehicle_land_detected over DDS; it disarms after touchdown.
         status = self.vehicle_status
         if status is not None and status.arming_state == VehicleStatus.ARMING_STATE_DISARMED:
-            self._transition(MissionState.COMPLETE)
+            self._transition(MissionState.COMPLETE, "mission complete")
 
     def _hold(self) -> None:
         target = self.hold_point or self.position
@@ -874,7 +932,7 @@ class MissionNode(Node):
             return
         self.get_logger().error(reason)
         self._command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-        self._transition(MissionState.ABORT)
+        self._transition(MissionState.ABORT, reason)
 
     def _publish_offboard_mode(self) -> None:
         if self.state == MissionState.PILOT_OVERRIDE:
