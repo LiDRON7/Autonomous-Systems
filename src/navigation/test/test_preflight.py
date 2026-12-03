@@ -483,36 +483,6 @@ def test_delayed_start_cannot_activate_after_abort():
 
 
 def test_independent_check_cannot_authorize_pending_start():
-    node = mission()
-    diagnostic = diagnostics()
-
-    prepared = node._prepare_start(None, NS())
-    assert prepared.success
-
-    node.time = 101.0
-    diagnostic.time = 101.0
-
-    # An independent Check succeeds after Start preparation.
-    assert diagnostic._check(None, NS()).success
-
-    result = diagnostic.published[-1]
-    assert "authorization_token" not in json.loads(result.data)
-
-    node._on_preflight_result(result)
-
-    assert node.preflight_passed_at == 101.0
-    assert node.start_preflight_passed_at is None
-
-    response = node._authorized_start(
-        NS(authorization_token=prepared.message), NS()
-    )
-
-    assert not response.success
-    assert node.state == MissionState.IDLE
-    assert node.commands == []
-
-
-def test_independent_check_cannot_authorize_pending_start():
     # Begin a Start request and obtain its request-specific token.
     start_node = mission()
     prepared = start_node._prepare_start(None, NS())
