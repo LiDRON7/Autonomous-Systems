@@ -65,11 +65,13 @@ class PerceptionNode(Node):
             PointCloud2, str(self.get_parameter("lidar_topic").value), self._on_lidar, 10
         )
 
-    def _landing_roi(self, overrides: dict | None = None) -> PassThroughBounds:
-        overrides = overrides or {}
+    def _value(self, name: str, overrides: dict | None):
+        # Parameters about to be set are checked before they replace the current ones.
+        return overrides[name] if overrides and name in overrides else self.get_parameter(name).value
 
+    def _landing_roi(self, overrides: dict | None = None) -> PassThroughBounds:
         def value(name):
-            return overrides[name] if name in overrides else self.get_parameter(name).value
+            return self._value(name, overrides)
 
         bounds = {
             f"{axis}_{side}": float(value(f"roi.{axis}_{side}"))
@@ -85,14 +87,8 @@ class PerceptionNode(Node):
         return roi
 
     def _self_filter(self, overrides: dict | None = None) -> PassThroughBounds | None:
-        overrides = overrides or {}
-
         def value(name):
-            if name in overrides:
-                return overrides[name]
-            else:
-                parameter = self.get_parameter(name)
-                return parameter.value
+            return self._value(name, overrides)
 
         bounds = PassThroughBounds(**{
             f"{axis}_{side}": float(value(f"self_filter.{axis}_{side}"))
