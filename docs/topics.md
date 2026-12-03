@@ -67,7 +67,7 @@ Services, called from the laptop:
 | --- | --- | --- |
 | `/autonomy/preflight_check` | `std_srvs/Trigger` | Checks required input freshness, frame IDs, PX4 preflight readiness/disarmed state, battery, failsafe flags and GPS; lists all detected failures |
 | `/autonomy/set_local_destination` | `interfaces/SetLocalDestination` | Sets a north/east/down goal. The drone never flies below cruise height on the way; `down` only raises it |
-| `/autonomy/set_gps_destination` | `interfaces/SetGpsDestination` | Sets a latitude/longitude/altitude goal |
+| `/autonomy/set_gps_destination` | `interfaces/SetGpsDestination` | Sets a latitude/longitude/altitude goal; `use_cruise_altitude=true` ignores altitude and uses configured cruise height above takeoff (#141) |
 | `/autonomy/enable` | `std_srvs/SetBool` | Starts (`true`) only with a passing check in the last 30 seconds, or holds (`false`) the mission; HOLD resume does not require a new disarmed check |
 | `/autonomy/abort` | `std_srvs/Trigger` | Lands now |
 

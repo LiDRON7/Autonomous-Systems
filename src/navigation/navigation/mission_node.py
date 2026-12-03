@@ -126,6 +126,7 @@ class MissionNode(Node):
         self.start_authorization_deadline: float | None = None
 
         self.offboard_seen = False
+        self.use_cruise_altitude = False
 
         self.stamps: dict[str, float | None] = {
             "position": None,
@@ -376,6 +377,7 @@ class MissionNode(Node):
             response.message = "mission is active"
             return response
         self._invalidate_start_authorization()
+        self.use_cruise_altitude = False
         self.destination = request.north, request.east, request.down
         self.original_destination = self.destination
         response.accepted = True
@@ -388,12 +390,17 @@ class MissionNode(Node):
             response.message = "PX4 global home reference is unavailable"
             return response
         local = gps_to_ned(
-            request.latitude, request.longitude, request.altitude, self.reference
+            request.latitude, request.longitude,
+            self.reference[2] if request.use_cruise_altitude else request.altitude,
+            self.reference,
         )
         local_request = type("Local", (), {
             "north": local[0], "east": local[1], "down": local[2]
         })()
-        return self._set_local(local_request, response)
+        response = self._set_local(local_request, response)
+        if response.accepted:
+            self.use_cruise_altitude = request.use_cruise_altitude
+        return response
 
     def _on_preflight_result(self, msg: String) -> None:
         try:
@@ -666,6 +673,8 @@ class MissionNode(Node):
     def _flight_z(self) -> float:
         # Never below cruise height: a destination's "down" only counts when it is higher (NED, up is negative).
         assert self.destination
+        if self.use_cruise_altitude:
+            return self._cruise_z()
         return min(self._cruise_z(), self.destination[2])
 
     def _preflight(self) -> None:
