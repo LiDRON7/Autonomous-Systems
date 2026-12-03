@@ -21,8 +21,8 @@ LiDAR filters, all in meters and in the landing frame:
 | `roi.x_min`, `roi.x_max`, `roi.y_min`, `roi.y_max` | `±10.0` | Keep only points inside this box. It must contain the landing footprint and clearance area. |
 | `roi.z_enabled`, `roi.z_min`, `roi.z_max` | `false`, `±10.0` | Z crop. Off until the sensor orientation and flight height are checked. |
 | `filters.voxel_size_m` | `0.03` | Downsampling |
-| `ransac.dist_threshold` | `0.2` | Max distance from the ground plane for an inlier. Separate from the roughness limit. |
-| `ransac.num_iterations` | `100` | Plane candidates (fixed seed, so results repeat) |
+| `ransac.dist_threshold` | `0.01` | Max distance from the ground plane for an inlier. Separate from the roughness limit. |
+| `ransac.num_iterations` | `500` | Plane candidates (fixed seed, so results repeat) |
 
 `landing.min_points` is also the minimum RANSAC inlier count. A small footprint returns `insufficient_ground_points`; no plane returns `ground_plane_not_found`. To see the segmentation in RViz, add PointCloud2 displays for `/landing/ground_points` and `/landing/non_ground_points` with the LiDAR frame as Fixed Frame.
 
@@ -38,7 +38,11 @@ docker exec lidron_autonomy bash -c "
 "
 ```
 
-The navigation tests also run without ROS, with only numpy and pytest: `cd src/navigation && python -m pytest test`.
+Without ROS, the tests that don't need it run with numpy, scipy and pytest (the ROS ones are skipped):
+
+```bash
+PYTHONPATH=src/navigation:src/perception uv run --with pytest --with numpy --with scipy python -m pytest src
+```
 
 ## Troubleshooting
 
