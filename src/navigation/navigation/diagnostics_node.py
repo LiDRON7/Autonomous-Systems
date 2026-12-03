@@ -5,6 +5,7 @@ import json
 import math
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from px4_msgs.msg import BatteryStatus, FailsafeFlags, SensorGps, VehicleLocalPosition, VehicleStatus
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
@@ -190,6 +191,8 @@ def main(args=None) -> None:
     node = DiagnosticsNode()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass  # Ctrl-C or docker stop: ROS has already shut down, so exit quietly.
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import Image, PointCloud2
@@ -176,6 +177,8 @@ def main(args=None) -> None:
     node = PerceptionNode()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass  # Ctrl-C or docker stop: ROS has already shut down, so exit quietly.
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

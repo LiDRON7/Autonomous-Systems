@@ -76,6 +76,7 @@ def node(monkeypatch):
     modules = {
         "rclpy": {},
         "rclpy.node": {"Node": FakeNode},
+        "rclpy.executors": {"ExternalShutdownException": Exception},
         "rclpy.qos": {
             "QoSProfile": SimpleNamespace,
             "ReliabilityPolicy": SimpleNamespace(BEST_EFFORT=1, RELIABLE=2),
