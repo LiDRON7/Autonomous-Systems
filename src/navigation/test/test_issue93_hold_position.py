@@ -189,3 +189,22 @@ def test_hold_does_not_follow_a_sinking_drone_down():
     node._hold()
     assert node.targets[-1][2] == -7.
 
+
+def test_setpoint_turns_the_drone_15_degrees_ahead_at_most():
+    # A whole new heading at once had PX4 yaw at 200 deg/s with the motors pinned at 0 and 100% (2026-12-04).
+    source = Path(__file__).parents[1] / 'navigation/mission_node.py'
+    cls = next(n for n in ast.parse(source.read_text()).body
+               if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_setpoint')
+    scope = dict(math=math, MissionState=MissionState, TrajectorySetpoint=SimpleNamespace)
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), scope)
+    sent = []
+    node = SimpleNamespace(state=MissionState.NAVIGATING, yaw=math.radians(170),
+                           setpoint_pub=SimpleNamespace(publish=sent.append),
+                           get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=0)))
+    setpoint = MethodType(scope['_setpoint'], node)
+    setpoint(1., 2., -5., math.radians(-60))  # 130 deg the short way round, through 180.
+    setpoint(1., 2., -5., math.radians(175))
+    assert math.degrees(sent[0].yaw) == pytest.approx(185)
+    assert math.degrees(sent[1].yaw) == pytest.approx(175)
+    assert sent[0].position == [1., 2., -5.]

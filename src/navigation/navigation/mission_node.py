@@ -1079,6 +1079,10 @@ class MissionNode(Node):
     def _setpoint(self, north: float, east: float, down: float, yaw: float) -> None:
         if self.state == MissionState.PILOT_OVERRIDE:
             return
+        # Lead the drone's heading by 15 deg at most, so PX4 turns it at about 40 deg/s. Sent a whole new heading at
+        # once, PX4 yawed at its 200 deg/s limit with the motors pinned at 0 and 100% and the drone sank (2026-12-04).
+        lead = math.radians(15.0)
+        yaw = self.yaw + max(-lead, min(lead, math.remainder(yaw - self.yaw, math.tau)))
         msg = TrajectorySetpoint()
         msg.position = [float(north), float(east), float(down)]
         msg.yaw = float(yaw)
