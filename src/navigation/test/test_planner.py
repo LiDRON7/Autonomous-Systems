@@ -61,3 +61,13 @@ def test_simplification_preserves_safe_detour():
 
 def test_simplification_rejects_unsafe_input_segment():
     assert simplify([(0, 0), (1, 1)], {(1, 0)}) == []
+
+
+def test_leg_clear_sees_an_occupied_cell_on_the_leg_and_ignores_one_beside_it():
+    from navigation.grid import RollingGrid
+    from navigation.planner import leg_clear
+    grid = RollingGrid(resolution=0.5, size_m=10.0, inflation_m=0.0)
+    origin = (0.0, 0.0)
+    grid.observe([(5.25, 2.75)], origin, 1.0)
+    assert not leg_clear((1.0, 1.0), (9.0, 4.5), origin, grid)
+    assert leg_clear((1.0, 1.0), (9.0, 1.0), origin, grid)

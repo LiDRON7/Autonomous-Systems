@@ -32,7 +32,7 @@ from .geo import gps_to_ned
 from .grid import RollingGrid
 from .mapping import depth_points_to_world
 from .planner import (
-    astar, escape_leg_clear, find_escape_target, landing_search_offset, simplify,
+    astar, escape_leg_clear, find_escape_target, landing_search_offset, leg_clear, simplify,
 )
 from .state import MissionState, can_transition, data_is_fresh
 
@@ -751,6 +751,9 @@ class MissionNode(Node):
             return
         if self.state == MissionState.IDLE:
             return
+        if self.state == MissionState.NAVIGATING and self._leg_blocked():
+            self._transition(MissionState.REPLANNING, "path blocked on the map")
+            return
         if self.state in ACTIVE_STATES and not self._health_ok():
             if self.state != MissionState.PREFLIGHT:
                 self._transition(MissionState.HOLD, "required sensor data stale")
@@ -830,6 +833,13 @@ class MissionNode(Node):
         if abs(self.position[2] - cruise_z) <= 0.5:
             self._transition(MissionState.PLANNING)
 
+    def _leg_blocked(self) -> bool:
+        # The map can learn about an obstacle after the path was planned, like the far end of a wall that was
+        # outside the camera's view (#95). Without this the drone kept flying the old leg into it.
+        if self.escaping_buffer or self.path_index >= len(self.path):
+            return False
+        return not leg_clear(self.position[:2], self.path[self.path_index], self.grid_origin, self.grid)
+
     def _planning_goal(self) -> tuple[float, float]:
         assert self.position and self.destination
         half = self.grid.width * self.grid.resolution / 2.0 - self.grid.resolution
@@ -889,6 +899,11 @@ class MissionNode(Node):
             self.detour_aligned_since = None
         elif self.detour_aligned_since is None:
             self.detour_aligned_since = self._now()
+        elif self.obstacle_detected and self._now() - self.detour_aligned_since > 3.0:
+            # Facing the detour and still blocked after 3 s: plan again with what the camera sees from here.
+            # It used to wait for a clear reading that never came, until the mission timed out (#95).
+            self._transition(MissionState.REPLANNING, "detour still blocked")
+            return False
         elif (
             self.stamps["obstacle"] is not None
             and self.stamps["obstacle"] > self.detour_aligned_since
