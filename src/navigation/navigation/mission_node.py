@@ -850,7 +850,21 @@ class MissionNode(Node):
             self.path_index = 0
             self.escape_observations = tuple(self.grid.observations)
         else:
-            route = simplify(astar(start, goal, occupied, self.grid.width), occupied)
+            route = astar(start, goal, occupied, self.grid.width)
+            if (
+                not route
+                and self.returning_home
+                and self.grid.to_cell(self.destination[:2], self.grid_origin) in occupied
+            ):
+                for index in range(self.return_waypoint_index + 1, len(self.return_waypoints)):
+                    north, east = self.return_waypoints[index]
+                    next_goal = self.grid.to_cell((north, east), self.grid_origin)
+                    route = astar(start, next_goal, occupied, self.grid.width)
+                    if route:
+                        self.return_waypoint_index = index
+                        self.destination = (north, east, self._cruise_z())
+                        break
+            route = simplify(route, occupied)
             self.path = [self.grid.to_world(cell, self.grid_origin) for cell in route]
             self.path_index = 1 if len(self.path) > 1 else 0
         self.hold_point = self.position

@@ -426,3 +426,23 @@ def test_return_timeout_allows_landing_to_finish(node):
 
     assert node.state == MissionState.COMPLETE
     assert not node.command_pub.messages
+
+def test_timeout_return_routes_around_blocked_waypoint(node):
+    node.state = MissionState.REPLANNING
+    node.position = (9.0, 0.0, -5.0)
+    node.takeoff_point = (0.0, 0.0, 0.0)
+    node.returning_home = True
+    node.return_waypoints = [(6.0, 0.0), (3.0, 0.0), (0.0, 0.0)]
+    node.return_waypoint_index = 0
+    node.destination = (6.0, 0.0, -5.0)
+    node.grid_origin = node.grid.origin_around(node.position[:2])
+    blocked = node.grid.to_cell(node.destination[:2], node.grid_origin)
+    node.grid.occupied[blocked] = node.now
+
+    node._plan()
+
+    assert node.state == MissionState.NAVIGATING
+    assert node.return_waypoint_index == 1
+    assert node.destination == (3.0, 0.0, -5.0)
+    assert node.path
+    assert all(node.grid.to_cell(point, node.grid_origin) != blocked for point in node.path)
