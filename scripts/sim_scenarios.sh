@@ -49,7 +49,7 @@ track() {
   [ -n "${pt:-}" ] && calc "r=($r); p=($pt); exit !(r*r>1.0 || p*p>1.0)" \
     && { fail "drone flipped (roll $r, pitch $pt)"; return 1; }
   local w we wn wl
-  for w in "${walls[@]}"; do
+  for w in ${walls[@]+"${walls[@]}"}; do
     read -r _ we wn wl <<<"$w"
     wall_min=$(calc "dx=($e)-($we); if(dx<0)dx=-dx; dx-=0.15; if(dx<0)dx=0; dy=($n)-($wn); if(dy<0)dy=-dy; dy-=($wl)/2;
       if(dy<0)dy=0; m=sqrt(dx*dx+dy*dy)-($radius); printf \"%.2f\", (m<($wall_min)?m:($wall_min))")
@@ -254,7 +254,7 @@ simpause() { docker exec drone_sim_dev gz service -s /world/outdoor_field/contro
   --reptype gz.msgs.Boolean --timeout 5000 --req "pause: $1" >/dev/null 2>&1; }
 unwall() {
   local w name
-  for w in "${walls[@]}"; do
+  for w in ${walls[@]+"${walls[@]}"}; do
     read -r name _ <<<"$w"
     docker exec drone_sim_dev gz service -s /world/outdoor_field/remove --reqtype gz.msgs.Entity \
       --reptype gz.msgs.Boolean --timeout 5000 --req "name: \"$name\" type: MODEL" >/dev/null 2>&1
