@@ -43,37 +43,39 @@ class DiagnosticsNode(Node):
             "battery": TopicHealth(),
             "failsafe_flags": TopicHealth(),
         }
-        px4_qos = QoSProfile(
+        newest_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             durability=DurabilityPolicy.VOLATILE,
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
         )
-        self.create_subscription(Image, "/oakd/depth/image", self._callback("oakd_depth_image"), 10)
+        # Best effort, newest only: this node just checks frames arrive. Reliable with a queue of 10, every 2 MB depth
+        # image had to reach it too, a fifth of a Pi core, and a slow moment here held the camera publisher back.
+        self.create_subscription(Image, "/oakd/depth/image", self._callback("oakd_depth_image"), newest_qos)
         self.create_subscription(
-            PointCloud2, "/oakd/depth/points", self._callback("oakd_depth_points"), 10
+            PointCloud2, "/oakd/depth/points", self._callback("oakd_depth_points"), newest_qos
         )
         self.create_subscription(
-            PointCloud2, str(self.get_parameter("lidar_topic").value), self._callback("lidar_points"), 10
+            PointCloud2, str(self.get_parameter("lidar_topic").value), self._callback("lidar_points"), newest_qos
         )
         # PX4 publishes GPS on hardware and in SITL, so no separate /gps driver is needed.
         self.create_subscription(
-            SensorGps, "/fmu/out/vehicle_gps_position", self._on_gps, px4_qos
+            SensorGps, "/fmu/out/vehicle_gps_position", self._on_gps, newest_qos
         )
         self.create_subscription(
             VehicleLocalPosition,
             "/fmu/out/vehicle_local_position",
             self._callback("px4_position"),
-            px4_qos,
+            newest_qos,
         )
         self.create_subscription(
-            VehicleStatus, "/fmu/out/vehicle_status", self._on_status, px4_qos
+            VehicleStatus, "/fmu/out/vehicle_status", self._on_status, newest_qos
         )
         self.create_subscription(
-            BatteryStatus, "/fmu/out/battery_status", self._on_battery, px4_qos
+            BatteryStatus, "/fmu/out/battery_status", self._on_battery, newest_qos
         )
         self.create_subscription(
-            FailsafeFlags, "/fmu/out/failsafe_flags", self._on_failsafe_flags, px4_qos
+            FailsafeFlags, "/fmu/out/failsafe_flags", self._on_failsafe_flags, newest_qos
         )
         self.preflight_result_pub = self.create_publisher(String, "/autonomy/preflight_result", 10)
         self.create_service(Trigger, "/autonomy/preflight_check", self._check)
