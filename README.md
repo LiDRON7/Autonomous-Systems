@@ -54,6 +54,36 @@ source /autonomy/install/setup.bash
 
 The pilot can take over at any time with the RC transmitter, or switch to Land, Hold or RTL in QGroundControl. Any mode change away from Offboard stops the autonomy, and so does a PX4 failsafe: it sends nothing more until the drone is disarmed and you start a new mission.
 
+## Print a mission timeline
+
+On the ground computer, install the reader dependencies in a Python virtual environment with
+`python -m pip install 'mcap>=1.7,<2' 'rosbags>=0.11,<0.12'`. Run from the repository root:
+
+```bash
+python scripts/mission_timeline.py /path/to/copied-flight-directory
+```
+
+You can also pass the bag directory or an individual MCAP segment. The reader uses the ROS
+message definitions embedded in the bag. It prints autonomy status, preflight results, PX4
+arming and mode changes, and unsuccessful command acknowledgements. Earlier events have
+negative times relative to PX4 arming. If the clock offset is unavailable, the first recorded
+armed sample may serve as an approximate origin. A bag without an armed sample is labeled as
+elapsed time from its first event. After an interrupted recording, the reader prints the
+events from complete readable records and warns about the unreadable tail.
+
+For a Gazebo check, start recording before preflight inside `lidron_autonomy`:
+
+```bash
+ros2 bag record -s mcap -o /tmp/issue145-flight /autonomy/status /autonomy/preflight_result /fmu/out/vehicle_status /fmu/out/vehicle_command_ack /fmu/out/timesync_status
+```
+
+Use the obstacle route in `scripts/sim_scenarios.sh` (the `avoid` scenario). While the
+mission is active, pause and resume with `/autonomy/enable` set to `false` then `true`,
+then call `/autonomy/abort`. Record through PX4 disarming. Verify that the hold reason,
+resume, abort, and PX4 mode changes appear in time order. Use a separate interrupted
+recording to check recovery. Run the automated tests with
+`python -m pytest scripts/test_mission_timeline.py`.
+
 ## How it decides
 
 It only starts after a preflight check that passed in the last 30 seconds: every input fresh, PX4's own checks passed, disarmed, battery fine, no failsafe flags, and a GPS 3D fix with at least 8 satellites. Then it climbs to 5 m above the pad and flies toward the goal on an A* path through the camera's obstacle map, replanning when something shows up. At the goal Huntsman checks the ground with the LiDAR (flat, smooth, nothing sticking up, no drop-off like a crate edge). If the spot is unsafe it tries up to 8 nearby spots, and if none is safe it lands where it is. If any input goes stale it hovers, and after the hold timeout it lands.
