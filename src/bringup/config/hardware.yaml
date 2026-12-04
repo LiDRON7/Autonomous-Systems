@@ -52,7 +52,9 @@ mission:
     map.resolution: 0.4
     map.size_m: 25.0
     map.inflation_m: 1.25
-    map.expiry_s: 1.5
+    # Long enough to remember an obstacle while the camera looks away from it, like escaping backwards and turning
+    # round (about 5 s in a popup recording). At 1.5 s the map forgot the wall and planned straight back through it.
+    map.expiry_s: 8.0
     map.min_height_m: -1.5
     map.max_height_m: 1.5
     landing_confirmations: 12
