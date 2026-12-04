@@ -48,14 +48,20 @@ track() {
   [ -z "${u:-}" ] && return 0
   [ -n "${pt:-}" ] && calc "r=($r); p=($pt); exit !(r*r>1.0 || p*p>1.0)" \
     && { fail "drone flipped (roll $r, pitch $pt)"; return 1; }
-  if [ -n "${wall_e:-}" ]; then
-    wall_min=$(calc "dx=($e)-($wall_e); if(dx<0)dx=-dx; dx-=0.15; if(dx<0)dx=0; dy=($n)-($wall_n); if(dy<0)dy=-dy; dy-=1.5;
+  local w we wn wl
+  for w in "${walls[@]}"; do
+    read -r _ we wn wl <<<"$w"
+    wall_min=$(calc "dx=($e)-($we); if(dx<0)dx=-dx; dx-=0.15; if(dx<0)dx=0; dy=($n)-($wn); if(dy<0)dy=-dy; dy-=($wl)/2;
       if(dy<0)dy=0; m=sqrt(dx*dx+dy*dy)-($radius); printf \"%.2f\", (m<($wall_min)?m:($wall_min))")
-  fi
+  done
+  calc "exit !(($u)>($up_max))" && up_max=$u
   tree_min=$(calc "dc=sqrt(($e-5)^2+($n-15)^2+($u-4.5)^2)-1.2-($radius);
     dt=sqrt(($e-5)^2+($n-15)^2)-0.12-($radius); if($u>3.6+($radius)) dt=99;
     m=(dc<dt?dc:dt); printf \"%.2f\", (m<($tree_min)?m:($tree_min))")
 }
+
+# How many times the mission has gone to REPLANNING so far (a replan can last one 0.1 s tick, too short to poll).
+replans() { docker logs lidron_autonomy 2>&1 | grep -c -- "-> REPLANNING"; }
 
 # Wait until the mission state is $1, for at most $2 seconds. Any further arguments are states that fail it.
 wait_state() {
@@ -101,7 +107,7 @@ settle() {
 
 # enable needs a passing preflight check from the last 30 s (#110).
 fly() {
-  tree_min=99; wall_min=99; destination "$1" "$2"
+  tree_min=99; wall_min=99; up_max=0; destination "$1" "$2"
   # Right after start-up PX4's topics can take a few seconds to reach the Pi side: retry for up to a minute.
   local check
   for _ in $(seq 20); do
@@ -231,32 +237,106 @@ scenario_battery() {
 
 # A wall that shows up 2.5 m ahead mid-flight, with the hardware's 2 m obstacle trigger (#95, #97). Not in the default
 # list yet: until #95 is fixed the drone stops in front of it. Run it by name: ./scripts/sim_scenarios.sh popup
+# A 0.3 m thick, 6 m tall wall running north-south: wall NAME EAST NORTH LENGTH (Gazebo metres).
+walls=()
 wall() {
-  local x=$1 y=$2 yaw=$3 sdf
-  sdf="<sdf version='1.9'><model name='wall'><static>true</static><pose>$x $y 3 0 0 $yaw</pose><link name='l'>"
-  sdf+="<collision name='c'><geometry><box><size>0.3 3 6</size></box></geometry></collision>"
-  sdf+="<visual name='v'><geometry><box><size>0.3 3 6</size></box></geometry></visual></link></model></sdf>"
+  local name=$1 x=$2 y=$3 len=$4 sdf
+  sdf="<sdf version='1.9'><model name='$name'><static>true</static><pose>$x $y 3 0 0 0</pose><link name='l'>"
+  sdf+="<collision name='c'><geometry><box><size>0.3 $len 6</size></box></geometry></collision>"
+  sdf+="<visual name='v'><geometry><box><size>0.3 $len 6</size></box></geometry></visual></link></model></sdf>"
   docker exec drone_sim_dev gz service -s /world/outdoor_field/create --reqtype gz.msgs.EntityFactory \
-    --reptype gz.msgs.Boolean --timeout 5000 --req "sdf: \"$sdf\"" 2>&1 | grep -q true
+    --reptype gz.msgs.Boolean --timeout 5000 --req "sdf: \"$sdf\"" 2>&1 | grep -q true || return 1
+  walls+=("$name $x $y $len")
+  echo "  wall $name: centre E $x N $y, $len m long"
 }
-unwall() { docker exec drone_sim_dev gz service -s /world/outdoor_field/remove --reqtype gz.msgs.Entity \
-  --reptype gz.msgs.Boolean --timeout 5000 --req 'name: "wall" type: MODEL' >/dev/null 2>&1; }
+# Freeze the simulator (PX4 runs in lockstep with it, the autonomy on its clock): simpause true|false.
+simpause() { docker exec drone_sim_dev gz service -s /world/outdoor_field/control --reqtype gz.msgs.WorldControl \
+  --reptype gz.msgs.Boolean --timeout 5000 --req "pause: $1" >/dev/null 2>&1; }
+unwall() {
+  local w name
+  for w in "${walls[@]}"; do
+    read -r name _ <<<"$w"
+    docker exec drone_sim_dev gz service -s /world/outdoor_field/remove --reqtype gz.msgs.Entity \
+      --reptype gz.msgs.Boolean --timeout 5000 --req "name: \"$name\" type: MODEL" >/dev/null 2>&1
+  done
+  walls=()
+}
+# Pass if the drone's edge stayed more than 0.2 m from every wall.
+walls_cleared() {
+  if calc "exit !($wall_min>0.2)"; then ok "closest to a wall: ${wall_min} m"
+  else fail "came within ${wall_min} m of a wall (hit it if below 0)"; fi
+}
 
 scenario_popup() {
-  ros "timeout 20 ros2 param set /perception obstacle_threshold_m 2.0" >/dev/null
   west 30; fly "$dest_n" "$dest_e"
   wait_state NAVIGATING 200 ABORT PILOT_OVERRIDE || return
   sim_sleep 4
+  # Paused while placing it: creating a model takes about a second, and at 2.2 m/s the wall used to appear 0.8 m
+  # ahead instead of 2.5 (seen in a recording), closer than the drone can stop.
+  simpause true
   read -r e n _ <<<"$(pose)"
-  wall "$(calc "printf \"%.2f\", $e-2.5-($radius)")" "$n" 0 || { fail "could not place the wall"; return; }
-  echo "  wall placed 2.5 m ahead of the drone's nose"
-  wall_e=$(calc "printf \"%.2f\", $e-2.5-($radius)"); wall_n=$n
-  wait_state REPLANNING 20 ABORT PILOT_OVERRIDE && ok "saw the wall and replanned"
+  wall popup "$(calc "printf \"%.2f\", $e-2.5-($radius)")" "$n" 3 || { simpause false; fail "could not place the wall"; return; }
+  simpause false
+  local replans; replans=$(replans)
   wait_state COMPLETE 500 ABORT PILOT_OVERRIDE && landed_near "$dest_n" "$dest_e" 1.5
-  if calc "exit !($wall_min>0.2)"; then ok "closest to the wall: ${wall_min} m"
-  else fail "came within ${wall_min} m of the wall (hit it if below 0)"; fi
-  unwall; wall_e=""
-  ros "timeout 20 ros2 param set /perception obstacle_threshold_m 1.5" >/dev/null
+  (( $(replans) > replans )) && ok "saw the wall and replanned" || fail "never replanned after the wall appeared"
+  walls_cleared
+  unwall
+}
+
+# Two staggered 3 m walls on the way west, placed before takeoff: around the first on one side, the second on the
+# other. The first wall is out of the camera's view by the time the drone passes the second.
+scenario_slalom() {
+  west 30
+  local n0 e0; read -r e0 n0 _ <<<"$(pose)"
+  wall slalom_a "$(calc "printf \"%.2f\", $e0-10")" "$(calc "printf \"%.2f\", $n0-1.0")" 3 || { fail "could not place the walls"; return; }
+  wall slalom_b "$(calc "printf \"%.2f\", $e0-18")" "$(calc "printf \"%.2f\", $n0+1.0")" 3 || { fail "could not place the walls"; unwall; return; }
+  fly "$dest_n" "$dest_e"
+  wait_state COMPLETE 600 ABORT PILOT_OVERRIDE && landed_near "$dest_n" "$dest_e" 1.5
+  walls_cleared
+  unwall
+}
+
+# An 8 m wall straight across the way west: a long detour, and from close up its ends are outside the camera's view.
+scenario_wide_wall() {
+  west 30
+  local n0 e0; read -r e0 n0 _ <<<"$(pose)"
+  wall wide "$(calc "printf \"%.2f\", $e0-12")" "$n0" 8 || { fail "could not place the wall"; return; }
+  fly "$dest_n" "$dest_e"
+  wait_state COMPLETE 600 ABORT PILOT_OVERRIDE && landed_near "$dest_n" "$dest_e" 1.5
+  walls_cleared
+  unwall
+}
+
+# What the QGC bridge does (#139, #141): a GPS destination at cruise height, then prepare_start, the preflight
+# check for that token and start with it. A wrong token must be refused.
+scenario_qgc_start() {
+  local ref lat0 lon0 lat lon token reply
+  ref="$(ros "timeout 15 ros2 topic echo --once --qos-reliability best_effort /fmu/out/vehicle_local_position" | awk '$1=="ref_lat:"{a=$2} $1=="ref_lon:"{o=$2} END{print a, o}')"
+  read -r lat0 lon0 <<<"$ref"
+  [[ -n "${lon0:-}" ]] || { fail "no PX4 home reference"; return; }
+  west 20
+  # Local north/east of the goal to latitude/longitude around PX4's home (same flat-earth model as geo.py).
+  lat=$(calc "printf \"%.9f\", $lat0+($dest_n)/6378137*45/atan2(1,1)")
+  lon=$(calc "printf \"%.9f\", $lon0+($dest_e)/(6378137*cos($lat0*atan2(1,1)/45))*45/atan2(1,1)")
+  tree_min=99; wall_min=99; up_max=0
+  echo "  gps destination: $(call /autonomy/set_gps_destination interfaces/srv/SetGpsDestination "'{latitude: $lat, longitude: $lon, altitude: 0.0, use_cruise_altitude: true}'")"
+  for _ in $(seq 20); do
+    token="$(ros "timeout 20 ros2 service call /autonomy/prepare_start std_srvs/srv/Trigger '{}'" | grep -oE "message='[0-9a-f]{32}'" | cut -d"'" -f2)"
+    [[ -n "$token" ]] || { fail "prepare_start gave no token"; return; }
+    reply="$(call /autonomy/start_preflight interfaces/srv/StartPreflight "'{authorization_token: $token}'")"
+    [[ "$reply" == *"success=True"* ]] && break
+    sleep 3
+  done
+  [[ "$reply" == *"success=True"* ]] || { fail "start preflight: $reply"; return; }
+  reply="$(call /autonomy/start interfaces/srv/StartMission "'{authorization_token: 0123456789abcdef0123456789abcdef}'")"
+  [[ "$reply" == *"success=False"* ]] && ok "a wrong token is refused" || fail "a wrong token was accepted: $reply"
+  # The wrong token does not cancel the real one, but the real one expires 30 s after prepare_start.
+  reply="$(call /autonomy/start interfaces/srv/StartMission "'{authorization_token: $token}'")"
+  [[ "$reply" == *"success=True"* ]] || { fail "start with the token: $reply"; return; }
+  wait_state COMPLETE 500 ABORT PILOT_OVERRIDE && landed_near "$dest_n" "$dest_e" 1.5
+  # use_cruise_altitude: 5 m above the pad, whatever the plan's altitude said.
+  calc "exit !($up_max>4.0 && $up_max<6.5)" && ok "flew at cruise height (highest ${up_max} m)" || fail "highest point ${up_max} m, expected about 5"
 }
 
 scenario_perception_crash() {
@@ -289,7 +369,7 @@ scenario_autonomy_crash() {
   echo "  restarting the autonomy container"; docker restart lidron_autonomy >/dev/null; sleep 30
 }
 
-all=(a_to_b avoid abort hold takeover bad_landing timeout battery perception_crash autonomy_crash)
+all=(a_to_b avoid abort hold takeover bad_landing timeout battery popup slalom wide_wall qgc_start perception_crash autonomy_crash)
 picked=("${@:-${all[@]}}")
 
 echo "drone: $drone. Waiting for PX4 and the autonomy..."
