@@ -9,7 +9,7 @@
 perception:
   ros__parameters:
     depth_topic: /oakd/depth/image
-    obstacle_threshold_m: 1.5
+    obstacle_threshold_m: 2.0
     depth_roi_ratio: 0.4
     landing.footprint_m: 1.2
     landing.min_points: 80
@@ -52,10 +52,12 @@ mission:
     sensor_timeout_s: 1.5
     hold_timeout_s: 8.0
     mission_timeout_s: 300.0
-    map.resolution: 0.5
-    map.size_m: 30.0
-    map.inflation_m: 1.0
-    map.expiry_s: 2.0
+    # Same map as hardware.yaml, so the simulator tests what flies. 0.5 m cells with a 1.0 m margin let a path pass
+    # 0.29 m from an obstacle, less than either drone's radius.
+    map.resolution: 0.4
+    map.size_m: 25.0
+    map.inflation_m: 1.25
+    map.expiry_s: 1.5
     map.min_height_m: -1.5
     map.max_height_m: 1.5
     landing_confirmations: 8
