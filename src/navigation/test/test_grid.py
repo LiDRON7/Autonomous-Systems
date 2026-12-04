@@ -81,3 +81,17 @@ def test_obstacle_just_off_the_map_still_inflates_into_it():
     grid.observe([(-1.5, 5.5)], (0.0, 0.0), now_s=1.0)  # cell (-2, 5), outside the map
     assert (0, 5) in grid.occupied and (1, 5) not in grid.occupied
     assert all(grid.in_bounds(cell) for cell in grid.occupied)
+
+
+def test_origin_is_on_whole_cells_so_cells_do_not_shift_between_ticks():
+    grid = RollingGrid(resolution=0.4, size_m=25.0)
+    for center in ((0.13, -7.77), (0.21, -7.74), (100.05, 3.3)):
+        origin = grid.origin_around(center)
+        assert all(abs(o / 0.4 - round(o / 0.4)) < 1e-9 for o in origin)
+        # The drone stays within a cell of the middle of the map.
+        assert all(abs(c - (o + grid.width * 0.4 / 2)) <= 0.4 for c, o in zip(center, origin))
+    # The window moves in whole cells, so an obstacle keeps the same cell in the world as the drone moves.
+    point = (5.07, 1.13)
+    centres = {grid.to_world(grid.to_cell(point, grid.origin_around((0.13 + 0.05 * i, -7.77))),
+                             grid.origin_around((0.13 + 0.05 * i, -7.77))) for i in range(20)}
+    assert len({(round(x, 6), round(y, 6)) for x, y in centres}) == 1

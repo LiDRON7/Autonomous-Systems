@@ -36,8 +36,13 @@ class RollingGrid:
         )
 
     def origin_around(self, center: Point) -> Point:
+        # Snapped to whole cells: a free-floating origin shifted every cell a little each tick, so the same obstacle
+        # fell in different cells and a path planned on one tick could cross an occupied cell on the next.
         half = self.width * self.resolution / 2.0
-        return center[0] - half, center[1] - half
+        return (
+            math.floor((center[0] - half) / self.resolution) * self.resolution,
+            math.floor((center[1] - half) / self.resolution) * self.resolution,
+        )
 
     def observe(self, points: list[Point], origin: Point, now_s: float) -> None:
         for point in points:
