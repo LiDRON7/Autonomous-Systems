@@ -260,3 +260,20 @@ def test_detour_still_blocked_after_turning_replans_instead_of_waiting_forever()
     node.now = 4.2
     node._navigate()
     assert node.state == MissionState.REPLANNING
+
+
+def test_sharp_turn_stops_and_faces_the_new_leg_before_flying_it():
+    # After a popup escape the drone faced away from its next leg and turned while flying it, into the wall.
+    node = mission_methods(grid=RollingGrid(size_m=20.0, inflation_m=0.5), destination=(-8.0, 0.0, -5.0),
+                           state=MissionState.PLANNING, stamps={"obstacle": 10.0, "depth": 10.0})
+    node.grid_origin = node.grid.origin_around(node.position[:2])
+    node._plan()
+    assert not node.align_detour
+    node._navigate()  # facing north, the leg goes south
+    assert node.setpoints[-1][:3] == node.position
+    node.yaw = node.setpoints[-1][3]
+    node._navigate()
+    node.now = 10.1
+    node._on_obstacle(SimpleNamespace(data=False))
+    node._navigate()
+    assert node.setpoints[-1][:2] == node.path[node.path_index]

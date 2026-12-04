@@ -958,6 +958,14 @@ class MissionNode(Node):
                 self._transition(MissionState.HOLD, "unsafe escape path")
                 return
         yaw = math.atan2(east - self.position[1], north - self.position[0])
+        if (
+            not self.align_detour and math.dist(self.position[:2], (north, east)) > tolerance
+            and abs(math.remainder(yaw - self.yaw, math.tau)) > math.radians(45)
+        ):
+            # Sharp turn: stop and face the new leg first. Turning while flying took seconds at PX4's yaw rate, metres
+            # flown in a direction the camera had not seen; after a popup escape that ran it into the wall's far end.
+            self.align_detour = True
+            self.hold_point = self.position
         if self.align_detour and not self._detour_ready(yaw):
             return
         if self.escaping_buffer and not self._obstacle_reading_fresh():
