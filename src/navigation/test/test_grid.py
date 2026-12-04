@@ -95,3 +95,10 @@ def test_origin_is_on_whole_cells_so_cells_do_not_shift_between_ticks():
     centres = {grid.to_world(grid.to_cell(point, grid.origin_around((0.13 + 0.05 * i, -7.77))),
                              grid.origin_around((0.13 + 0.05 * i, -7.77))) for i in range(20)}
     assert len({(round(x, 6), round(y, 6)) for x, y in centres}) == 1
+
+
+def test_frame_keeps_one_measured_point_per_cell():
+    grid = RollingGrid(resolution=1.0, size_m=10.0, inflation_m=0.0)
+    grid.observe([(5.2, 5.2), (5.9, 5.1), (6.1, 5.1), (float("nan"), 1.0)], (0.0, 0.0), now_s=1.0)
+    assert len(grid.observations) == 2 and (6.1, 5.1) in grid.observations
+    assert set(grid.occupied) == {(5, 5), (6, 5)}

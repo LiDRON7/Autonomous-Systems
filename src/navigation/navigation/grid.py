@@ -45,12 +45,16 @@ class RollingGrid:
         )
 
     def observe(self, points: list[Point], origin: Point, now_s: float) -> None:
-        for point in points:
-            # Preserve the measured world position: rounding before projection
-            # can move an obstacle into a different cell as the origin shifts.
-            if not (math.isfinite(point[0]) and math.isfinite(point[1])):
-                continue
-            self.observations[point] = now_s
+        if len(points):
+            new = np.asarray(points, dtype=float).reshape((-1, 2))
+            new = new[np.isfinite(new).all(axis=1)]
+            # One measured point per cell from each frame, kept as measured: rounding can move an obstacle into
+            # another cell as the origin shifts. A Pi frame of 4 700 points went over the cap every time and was
+            # thinned to this anyway, one point at a time in Python, 15 ms a frame.
+            cells = np.floor((new - origin) / self.resolution).astype(np.int64)
+            # One int key per cell: np.unique over rows sorted them as raw bytes, 4 ms a frame on the Pi.
+            _, first = np.unique(cells[:, 0] * (1 << 32) + cells[:, 1], return_index=True)
+            self.observations.update(dict.fromkeys(map(tuple, new[first].tolist()), now_s))
         self.expire(now_s)
         if len(self.observations) > self.max_observations:
             # One frame shares a stamp, so a plain cut drops whatever comes late
