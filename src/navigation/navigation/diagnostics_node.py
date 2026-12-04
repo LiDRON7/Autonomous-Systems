@@ -9,8 +9,8 @@ from rclpy.executors import ExternalShutdownException
 from px4_msgs.msg import BatteryStatus, FailsafeFlags, SensorGps, VehicleLocalPosition, VehicleStatus
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Image, PointCloud2
-from std_msgs.msg import String
+from sensor_msgs.msg import PointCloud2
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from interfaces.srv import StartPreflight
 
@@ -34,7 +34,7 @@ class DiagnosticsNode(Node):
         self.failsafe_flags: FailsafeFlags | None = None
         self.gps: SensorGps | None = None
         self.health = {
-            "oakd_depth_image": TopicHealth(),
+            "perception_obstacle": TopicHealth(),
             "oakd_depth_points": TopicHealth(),
             "lidar_points": TopicHealth(),
             "gps": TopicHealth(),
@@ -49,9 +49,9 @@ class DiagnosticsNode(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
         )
-        # Best effort, newest only: this node just checks frames arrive. Reliable with a queue of 10, every 2 MB depth
-        # image had to reach it too, a fifth of a Pi core, and a slow moment here held the camera publisher back.
-        self.create_subscription(Image, "/oakd/depth/image", self._callback("oakd_depth_image"), newest_qos)
+        # Best effort, newest only: this node just checks frames arrive. Perception's flag comes once per depth image,
+        # so it shows the camera and perception both work; taking the 2 MB image itself cost the Pi 15% of a core.
+        self.create_subscription(Bool, "/perception/obstacle_detected", self._callback("perception_obstacle"), newest_qos)
         self.create_subscription(
             PointCloud2, "/oakd/depth/points", self._callback("oakd_depth_points"), newest_qos
         )
@@ -129,7 +129,7 @@ class DiagnosticsNode(Node):
         ]
         missing_frames = [
             name
-            for name in ("oakd_depth_image", "oakd_depth_points", "lidar_points")
+            for name in ("oakd_depth_points", "lidar_points")
             if self.health[name].received_s is not None and not self.health[name].frame_id
         ]
         details = []

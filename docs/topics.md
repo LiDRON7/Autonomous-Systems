@@ -10,7 +10,7 @@ Published by the [Sensor-Control-Data-Gathering](https://github.com/LiDRON7/Sens
 
 | Topic | Type | Sent by | Used by | For |
 | --- | --- | --- | --- | --- |
-| `/oakd/depth/image` | `sensor_msgs/Image` | `oak-d` | perception ([node.py](../src/perception/perception/node.py)), diagnostics | Closest obstacle straight ahead |
+| `/oakd/depth/image` | `sensor_msgs/Image` | `oak-d` | perception ([node.py](../src/perception/perception/node.py)) | Closest obstacle straight ahead |
 | `/oakd/depth/points` | `sensor_msgs/PointCloud2` | `oak-d` | mission ([mission_node.py](../src/navigation/navigation/mission_node.py)), diagnostics | Obstacle map for path planning |
 | `/lidar/points` | `sensor_msgs/PointCloud2` | `velodyne` | perception, diagnostics | Landing-zone check |
 
@@ -44,7 +44,7 @@ Only the mission node sends these. Nothing else commands PX4.
 
 | Topic | Type | Sent by | Used by | For |
 | --- | --- | --- | --- | --- |
-| `/perception/obstacle_detected` | `std_msgs/Bool` | perception | mission | Stop and replan |
+| `/perception/obstacle_detected` | `std_msgs/Bool` | perception | mission, diagnostics | Stop and replan |
 | `/perception/obstacle_distance` | `std_msgs/Float32` | perception | nobody yet | Closest depth, for monitoring |
 | `/landing/assessment` | `std_msgs/String` (JSON) | perception | mission | Is the landing spot safe, and why not |
 | `/landing/ground_points` | `sensor_msgs/PointCloud2` | perception | RViz | Ground the LiDAR found |

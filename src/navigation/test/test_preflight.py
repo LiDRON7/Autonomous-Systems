@@ -46,7 +46,7 @@ def diagnostics(require_rc=True):
     node.get_parameter = lambda name: NS(value={"diagnostic_timeout_s": 2.0,
                                                "require_lidar": True, "require_rc": require_rc}[name])
     node.health = {name: Health(100.0, "sensor") for name in (
-        "oakd_depth_image", "oakd_depth_points", "lidar_points", "px4_status",
+        "perception_obstacle", "oakd_depth_points", "lidar_points", "px4_status",
         "px4_position", "battery", "failsafe_flags", "gps")}
     node.vehicle_status = NS(pre_flight_checks_pass=True, arming_state=1)
     node.battery_status = NS(connected=True, warning=0)
