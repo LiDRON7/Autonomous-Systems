@@ -1,6 +1,17 @@
 # QGroundControl autonomous mission controls
 
-Use stock **QGC 5.1.5** with the compatible #139 bridge and #141 destination importer. Rehearse in PX4 SITL first. **The inspected #139 bridge does not include #141; do not start a flight using this destination workflow until #141 is installed and validated.**
+Use stock **QGC 5.1.5** with the compatible #139 bridge and #141 destination importer. Rehearse in PX4 SITL first. The Sensor-Control-Data-Gathering bridge on main includes #141; on 2026-12-04 the whole workflow (upload plan, Start, landing at the last waypoint) passed in SITL through the bridge.
+
+## Fly from the drone's Wi-Fi
+
+No terminal is needed. Everything on the Pi starts by itself at boot (the containers restart unless stopped).
+
+1. Plug in the battery and wait about two minutes. Away from the lab Wi-Fi the Pi broadcasts the **LiDRON** network (Pi at 10.42.0.1).
+2. Join **LiDRON** from the laptop and open QGC. It connects on its own: the Pi's MAVLink router sends the Pixhawk's heartbeat to the network until QGC answers (UDP 14550, QGC's default AutoConnect).
+3. The camera video starts as soon as QGC is connected, sent to that laptop. Once in QGC: Application Settings > General > Video, Source **UDP h.264 Video Stream**, port **5600**.
+4. Upload the destination plan and use the actions below. The telemetry radio keeps working alongside the Wi-Fi.
+
+The router owns the Pixhawk's USB port. Stop it (`docker stop mavlink-router`) before tools that open the port themselves, like `getlog.py` or `pxset.py`, and start it after.
 
 ## Load the controls
 
