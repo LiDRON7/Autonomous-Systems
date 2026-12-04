@@ -262,7 +262,7 @@ class MissionNode(Node):
             return
         if not can_transition(self.state, state):
             raise RuntimeError(f"invalid mission transition: {self.state.value} -> {state.value}")
-        self.get_logger().info(f"Mission {self.state.value} -> {state.value}")
+        self.get_logger().info(f"Mission {self.state.value} -> {state.value}" + (f": {reason}" if reason else ""))
         self._invalidate_start_authorization()
         self.state = state
         self.state_started = self._now()
