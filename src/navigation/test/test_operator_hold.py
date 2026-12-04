@@ -16,7 +16,7 @@ def make_mission():
     methods = [
         item for item in mission_class.body
         if isinstance(item, ast.FunctionDef)
-        and item.name in {"_enable", "_recover_from_hold"}
+        and item.name in {"_enable", "_start", "_pause", "_resume", "_recover_from_hold"}
     ]
 
     module = ast.Module(body=methods, type_ignores=[])
@@ -33,7 +33,7 @@ def make_mission():
     )
     node._health_ok = lambda: True
     node._hold = lambda: None
-    node._transition = lambda state: setattr(node, "state", state)
+    node._transition = lambda state, reason="", warning=False: setattr(node, "state", state)
 
     for method in methods:
         setattr(node, method.name, MethodType(scope[method.name], node))

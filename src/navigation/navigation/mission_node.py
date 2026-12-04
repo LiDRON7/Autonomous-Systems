@@ -2,6 +2,8 @@
 
 import json
 import math
+import time
+import uuid
 from itertools import chain
 
 import rclpy
@@ -23,7 +25,7 @@ from sensor_msgs_py import point_cloud2
 from std_msgs.msg import Bool, String
 from std_srvs.srv import SetBool, Trigger
 
-from interfaces.srv import SetGpsDestination, SetLocalDestination
+from interfaces.srv import SetGpsDestination, SetLocalDestination, StartMission
 
 from .geo import gps_to_ned
 from .grid import RollingGrid
@@ -75,6 +77,15 @@ class MissionNode(Node):
             VehicleCommand, "/fmu/in/vehicle_command", px4_qos
         )
         self.state_pub = self.create_publisher(String, "/autonomy/state", 10)
+        status_qos = QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+        self.status_pub = self.create_publisher(
+            String, "/autonomy/status", status_qos
+        )
         self.path_pub = self.create_publisher(Path, "/autonomy/path", 10)
         self.grid_pub = self.create_publisher(OccupancyGrid, "/autonomy/occupancy_grid", 10)
         self.create_subscription(
@@ -108,6 +119,9 @@ class MissionNode(Node):
             SetGpsDestination, "/autonomy/set_gps_destination", self._set_gps
         )
         self.create_service(SetBool, "/autonomy/enable", self._enable)
+        self.create_service(Trigger, "/autonomy/resume", self._resume)
+        self.create_service(Trigger, "/autonomy/prepare_start", self._prepare_start)
+        self.create_service(StartMission, "/autonomy/start", self._authorized_start)
         self.create_service(Trigger, "/autonomy/abort", self._abort)
 
         self.state = MissionState.IDLE
@@ -120,8 +134,14 @@ class MissionNode(Node):
         self.pitch = 0.0
         self.vehicle_status: VehicleStatus | None = None
         self.preflight_passed_at: float | None = None
+        self.start_preflight_passed_at: float | None = None
+
+        self.start_authorization_token: str | None = None
+        self.start_authorization_issued_at: float | None = None
+        self.start_authorization_deadline: float | None = None
 
         self.offboard_seen = False
+        self.use_cruise_altitude = False
 
         self.stamps: dict[str, float | None] = {
             "position": None,
@@ -213,12 +233,35 @@ class MissionNode(Node):
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds / 1e9
 
-    def _transition(self, state: MissionState) -> None:
+    def _publish_status(self, reason: str = "", warning: bool = False) -> None:
+        payload = {
+            "state": self.state.value,
+            "reason": reason,
+            "severity": "WARNING" if warning else "INFO",
+        }
+        if payload == getattr(self, "_last_status", None):
+            return
+
+        self.status_pub.publish(String(data=json.dumps(payload)))
+        self._last_status = payload
+
+    def _transition(
+        self, state: MissionState, reason: str = "", warning: bool = False
+    ) -> None:
         if state == self.state:
+            if reason:
+                self._publish_status(
+                    reason,
+                    warning or state in {
+                        MissionState.HOLD,
+                        MissionState.ABORT,
+                    },
+                )
             return
         if not can_transition(self.state, state):
             raise RuntimeError(f"invalid mission transition: {self.state.value} -> {state.value}")
         self.get_logger().info(f"Mission {self.state.value} -> {state.value}")
+        self._invalidate_start_authorization()
         self.state = state
         self.state_started = self._now()
         if state == MissionState.PREFLIGHT:
@@ -229,6 +272,11 @@ class MissionNode(Node):
             self.landing_check_point = self.position
         if state == MissionState.HOLD and self.position:
             self.hold_point = self.position
+
+        self._publish_status(
+            reason,
+            warning or state in {MissionState.HOLD, MissionState.ABORT},
+        )
 
     def _on_position(self, msg: VehicleLocalPosition) -> None:
         if not (getattr(msg, "xy_valid", True) and getattr(msg, "z_valid", True)):
@@ -277,7 +325,7 @@ class MissionNode(Node):
 
     def _pilot_takeover(self, nav_state: int) -> None:
         """Relinquish autonomy without asking PX4 to land or change modes."""
-        self._transition(MissionState.PILOT_OVERRIDE)
+        self._transition(MissionState.PILOT_OVERRIDE, "pilot took control", warning=True)
         self.mission_started = None
         self.offboard_warmup = 0
         self.path.clear()
@@ -396,6 +444,8 @@ class MissionNode(Node):
             response.accepted = False
             response.message = "mission is active"
             return response
+        self._invalidate_start_authorization()
+        self.use_cruise_altitude = False
         self.destination = request.north, request.east, request.down
         self.original_destination = self.destination
         response.accepted = True
@@ -408,33 +458,179 @@ class MissionNode(Node):
             response.message = "PX4 global home reference is unavailable"
             return response
         local = gps_to_ned(
-            request.latitude, request.longitude, request.altitude, self.reference
+            request.latitude, request.longitude,
+            self.reference[2] if request.use_cruise_altitude else request.altitude,
+            self.reference,
         )
         local_request = type("Local", (), {
             "north": local[0], "east": local[1], "down": local[2]
         })()
-        return self._set_local(local_request, response)
+        response = self._set_local(local_request, response)
+        if response.accepted:
+            self.use_cruise_altitude = request.use_cruise_altitude
+        return response
 
     def _on_preflight_result(self, msg: String) -> None:
-        # Every new result invalidates the previous pass unless it is valid itself.
-        self.preflight_passed_at = None
         try:
             result = json.loads(msg.data)
+            if not isinstance(result, dict):
+                raise ValueError("Invalid preflight result")
+        except (ValueError, TypeError):
+            self.preflight_passed_at = None
+            self.start_preflight_passed_at = None
+            self.get_logger().warning("Ignored malformed preflight result")
+            return
+
+        correlated = "authorization_token" in result
+
+        if correlated:
+            token = result["authorization_token"]
+            if (
+                self.start_authorization_token is None
+                or token != self.start_authorization_token
+            ):
+                return
+
+            self.start_preflight_passed_at = None
+        else:
+            self.preflight_passed_at = None
+
+        try:
             checked_at = float(result["checked_at_s"])
+
+            if (
+                result["success"] is False
+                and math.isfinite(checked_at)
+                and 0.0 <= self._now() - checked_at <= 30.0
+            ):
+                checks = result.get("failed_checks", [])
+                reason = "preflight failed"
+                if isinstance(checks, list):
+                    details = "; ".join(
+                        item for item in checks
+                        if isinstance(item, str) and item
+                    )
+                    if details:
+                        reason = f"preflight failed: {details}"
+                self._publish_status(reason, warning=True)
+
             if (
                 result["success"] is True
                 and math.isfinite(checked_at)
                 and 0.0 <= self._now() - checked_at <= 30.0
             ):
-                self.preflight_passed_at = checked_at
+                if correlated:
+                    if (
+                        self.start_authorization_issued_at is not None
+                        and checked_at >= self.start_authorization_issued_at
+                        and self.start_authorization_deadline is not None
+                        and time.monotonic() <= self.start_authorization_deadline
+                    ):
+                        self.start_preflight_passed_at = checked_at
+                else:
+                    self.preflight_passed_at = checked_at
+
         except (ValueError, TypeError, KeyError, OverflowError):
             self.get_logger().warning("Ignored malformed preflight result")
 
+    def _invalidate_start_authorization(self):
+        self.start_authorization_token = None
+        self.start_authorization_issued_at = None
+        self.start_authorization_deadline = None
+        self.start_preflight_passed_at = None
+
+    def _prepare_start(self, _request, response):
+        self._invalidate_start_authorization()
+
+        if self.state not in {
+            MissionState.IDLE,
+            MissionState.COMPLETE,
+            MissionState.ABORT,
+        }:
+            response.success = False
+            response.message = "mission state does not allow Start"
+            return response
+
+        if self.destination is None:
+            response.success = False
+            response.message = "set a destination first"
+            return response
+
+        self.preflight_passed_at = None
+        self.start_authorization_token = uuid.uuid4().hex
+        self.start_authorization_issued_at = self._now()
+        self.start_authorization_deadline = time.monotonic() + 30.0
+
+        response.success = True
+        response.message = self.start_authorization_token
+        return response
+
+    def _authorized_start(self, request, response):
+        if (
+            self.start_authorization_token is None
+            or request.authorization_token != self.start_authorization_token
+        ):
+            response.success = False
+            response.message = "invalid or cancelled Start authorization"
+            return response
+
+        issued_at = self.start_authorization_issued_at
+        deadline = self.start_authorization_deadline
+        passed_at = self.start_preflight_passed_at
+
+        # Consume the authorization before attempting activation.
+        self._invalidate_start_authorization()
+
+        if deadline is None or time.monotonic() > deadline:
+            response.success = False
+            response.message = "Start authorization expired"
+            return response
+
+        if (
+            issued_at is None
+            or passed_at is None
+            or not issued_at <= passed_at <= self._now()
+            or not 0.0 <= self._now() - passed_at <= 30.0
+        ):
+            response.success = False
+            response.message = "a matching passing Start preflight is required"
+            return response
+
+        return self._start(request, response, authorized_preflight_at=passed_at)
+
     def _enable(self, request, response):
+        # Preserve the existing service contract for legacy clients.
+        if not request.data:
+            return self._pause(request, response)
+        if self.state == MissionState.HOLD:
+            return self._resume(request, response)
+        return self._start(request, response)
+
+    def _pause(self, _request, response):
         if self.state == MissionState.PILOT_OVERRIDE:
-            if not request.data:
-                response.success, response.message = False, "pilot override remains active"
-                return response
+            response.success, response.message = False, "pilot override remains active"
+            return response
+        if self.state not in ACTIVE_STATES:
+            response.success, response.message = False, "mission is not active"
+            return response
+        self.operator_hold = True
+        self._transition(MissionState.HOLD, "operator requested pause")
+        response.success, response.message = True, "mission holding"
+        return response
+
+    def _resume(self, _request, response):
+        if self.state != MissionState.HOLD:
+            response.success, response.message = False, "resume requires HOLD state"
+            return response
+        self.operator_hold = False
+        response.success, response.message = True, "mission resume requested"
+        return response
+
+    def _start(self, _request, response, authorized_preflight_at=None):
+        if self.state == MissionState.HOLD:
+            response.success, response.message = False, "start cannot resume a held mission"
+            return response
+        if self.state == MissionState.PILOT_OVERRIDE:
             now = self._now()
             timeout = float(self.get_parameter("sensor_timeout_s").value)
             # PX4 1.15 does not send vehicle_land_detected over DDS; disarmed is the proof it is down.
@@ -446,18 +642,6 @@ class MissionNode(Node):
                 response.success = False
                 response.message = "pilot override: fresh disarmed telemetry required"
                 return response
-        if not request.data:
-            if self.state not in ACTIVE_STATES:
-                response.success, response.message = False, "mission is not active"
-                return response
-            self.operator_hold = True
-            self._transition(MissionState.HOLD)
-            response.success, response.message = True, "mission holding"
-            return response
-        if self.state == MissionState.HOLD:
-            self.operator_hold = False
-            response.success, response.message = True, "mission resume requested"
-            return response
         if self.destination is None:
             response.success, response.message = False, "set a destination first"
             return response
@@ -467,9 +651,14 @@ class MissionNode(Node):
         }:
             response.success, response.message = False, "mission is already active"
             return response
+        passed_at = (
+            authorized_preflight_at
+            if authorized_preflight_at is not None
+            else self.preflight_passed_at
+        )
         if (
-            self.preflight_passed_at is None
-            or not 0.0 <= self._now() - self.preflight_passed_at <= 30.0
+            passed_at is None
+            or not 0.0 <= self._now() - passed_at <= 30.0
         ):
             response.success = False
             response.message = "a passing /autonomy/preflight_check within 30 seconds is required"
@@ -498,14 +687,28 @@ class MissionNode(Node):
         return response
 
     def _abort(self, _request, response):
+        pending_start = (
+            self.start_authorization_token is not None
+            and self.start_authorization_deadline is not None
+            and time.monotonic() <= self.start_authorization_deadline
+        )
+
+        self._invalidate_start_authorization()
+        self.preflight_passed_at = None
+
         if self.state == MissionState.PILOT_OVERRIDE:
             response.success, response.message = False, "pilot override: no command sent"
             return response
         if self.state in {MissionState.IDLE, MissionState.COMPLETE, MissionState.ABORT}:
-            response.success, response.message = False, "no active mission"
+            if pending_start:
+                response.success = True
+                response.message = "pending Start authorization cancelled"
+            else:
+                response.success = False
+                response.message = "no active mission"
             return response
         self._command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-        self._transition(MissionState.ABORT)
+        self._transition(MissionState.ABORT, "operator requested abort")
         response.success, response.message = True, "controlled landing requested"
         return response
 
@@ -519,6 +722,8 @@ class MissionNode(Node):
     def _tick(self) -> None:
         self._refresh_grid()
         self.state_pub.publish(String(data=self.state.value))
+        if getattr(self, "_last_status", None) is None:
+            self._publish_status()
         if self.state == MissionState.PILOT_OVERRIDE:
             return
         if self.state in ACTIVE_STATES:
@@ -546,7 +751,7 @@ class MissionNode(Node):
             return
         if self.state in ACTIVE_STATES and not self._health_ok():
             if self.state != MissionState.PREFLIGHT:
-                self._transition(MissionState.HOLD)
+                self._transition(MissionState.HOLD, "required sensor data stale")
             self._hold()
             if self._now() - self.state_started > float(self.get_parameter("hold_timeout_s").value):
                 self._safe_abort("required data timed out")
@@ -596,6 +801,8 @@ class MissionNode(Node):
     def _flight_z(self) -> float:
         # Never below cruise height: a destination's "down" only counts when it is higher (NED, up is negative).
         assert self.destination
+        if self.use_cruise_altitude:
+            return self._cruise_z()
         return min(self._cruise_z(), self.destination[2])
 
     def _preflight(self) -> None:
@@ -649,7 +856,7 @@ class MissionNode(Node):
         self.hold_point = self.position
         if not self.path:
             self._hold()
-            self._transition(MissionState.HOLD)
+            self._transition(MissionState.HOLD, "no safe path found")
             return
         self.align_detour = (
             self.obstacle_detected or self.escaping_buffer
@@ -687,7 +894,7 @@ class MissionNode(Node):
             self.align_detour = True
             self.hold_point = self.position
             self._hold()
-            self._transition(MissionState.REPLANNING)
+            self._transition(MissionState.REPLANNING, "obstacle detected")
             return
         if self.path_index >= len(self.path):
             if self.escaping_buffer:
@@ -717,7 +924,7 @@ class MissionNode(Node):
             if not escape_leg_clear(self.position[:2], (north, east), obstacles, self.grid):
                 self.hold_point = self.position
                 self._hold()
-                self._transition(MissionState.HOLD)
+                self._transition(MissionState.HOLD, "unsafe escape path")
                 return
         yaw = math.atan2(east - self.position[1], north - self.position[0])
         if self.align_detour and not self._detour_ready(yaw):
@@ -725,7 +932,7 @@ class MissionNode(Node):
         if self.escaping_buffer and not self._obstacle_reading_fresh():
             self.hold_point = self.position
             self._hold()
-            self._transition(MissionState.HOLD)
+            self._transition(MissionState.HOLD, "obstacle data stale")
             return
         self._setpoint(north, east, target_z, yaw)
         reached = math.dist(self.position[:2], (north, east)) <= tolerance
@@ -778,7 +985,11 @@ class MissionNode(Node):
             origin[1] + dy,
             origin[2],
         )
-        self._transition(MissionState.PLANNING)
+        self._transition(
+            MissionState.PLANNING,
+            f"landing spot unsafe, trying spot {self.search_index} of {limit}",
+            warning=True,
+        )
         return True
 
     def _recover_from_hold(self) -> None:
@@ -790,7 +1001,7 @@ class MissionNode(Node):
         # PX4 1.15 does not publish vehicle_land_detected over DDS; it disarms after touchdown.
         status = self.vehicle_status
         if status is not None and status.arming_state == VehicleStatus.ARMING_STATE_DISARMED:
-            self._transition(MissionState.COMPLETE)
+            self._transition(MissionState.COMPLETE, "mission complete")
 
     def _hold(self) -> None:
         target = self.hold_point or self.position
@@ -804,7 +1015,7 @@ class MissionNode(Node):
             return
         self.get_logger().error(reason)
         self._command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
-        self._transition(MissionState.ABORT)
+        self._transition(MissionState.ABORT, reason)
 
     def _publish_offboard_mode(self) -> None:
         if self.state == MissionState.PILOT_OVERRIDE:

@@ -33,6 +33,8 @@ Clone [Simulation](https://github.com/LiDRON7/Simulation) next to this repo, the
 
 ## Fly a mission
 
+For QGroundControl controls, see the [operator guide](docs/qgc-operator-guide.md) and [action configuration](integration/qgc/README.md). This setup requires the compatible #139 bridge and #141 destination importer; check their validation status before use.
+
 ```bash
 docker exec -it lidron_autonomy bash
 source /autonomy/install/setup.bash
