@@ -30,7 +30,9 @@ def make_mission():
         state=MissionState.NAVIGATING,
         operator_hold=False,
         obstacle_detected=False,
+        state_started=0.0,
     )
+    node._now = lambda: 0.0
     node._health_ok = lambda: True
     node._hold = lambda: None
     node._transition = lambda state, reason="", warning=False: setattr(node, "state", state)
@@ -109,4 +111,14 @@ def test_automatic_hold_can_still_recover():
 
     node._recover_from_hold()
 
+    assert node.state == MissionState.REPLANNING
+
+def test_hold_facing_an_obstacle_plans_again_after_5_s():
+    node = make_mission()
+    node.state, node.obstacle_detected = MissionState.HOLD, True
+    node._now = lambda: 5.0
+    node._recover_from_hold()
+    assert node.state == MissionState.HOLD
+    node._now = lambda: 5.1
+    node._recover_from_hold()
     assert node.state == MissionState.REPLANNING

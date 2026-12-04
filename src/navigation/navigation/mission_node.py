@@ -1033,7 +1033,11 @@ class MissionNode(Node):
 
     def _recover_from_hold(self) -> None:
         self._hold()
-        if not self.operator_hold and self._health_ok() and not self.obstacle_detected:
+        # Try again every 5 s even with something in view: stopped facing a wall, the reading never cleared and the
+        # drone held until the mission timed out, though stepping back and planning again would have worked.
+        if not self.operator_hold and self._health_ok() and (
+            not self.obstacle_detected or self._now() - self.state_started > 5.0
+        ):
             self._transition(MissionState.REPLANNING)
 
     def _wait_for_landing(self) -> None:
