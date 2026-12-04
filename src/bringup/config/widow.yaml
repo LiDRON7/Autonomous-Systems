@@ -9,7 +9,6 @@ mission:
     # Camera lens from the centre of mass, and its 10 deg downward tilt.
     map.sensor_translation_flu_m: [0.083, 0.0, -0.047]
     map.sensor_pitch_down_deg: 10.0
-    # The front-left prop guard is in the camera's top corner, 0.24 m away: nearer than the OAK-D can measure
-    # (about 0.69 m), so it reads 0.64-0.82 m. At 0.4 it filled the drone's own map cell and the Dec 4 flight escaped
-    # from itself in circles. Anything nearer than 1 m is inside the 1.25 m margin anyway, mapped when it was farther.
+    # The OAK-D can't measure nearer than about 0.69 m at 1280x800, so readings there are wrong or aliased. Anything
+    # nearer than 1 m is inside the 1.25 m margin anyway and was mapped while it was farther.
     map.min_range_m: 1.0
