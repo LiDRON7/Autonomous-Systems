@@ -35,3 +35,11 @@ def test_rejects_non_image_input():
     result = minimum_depth(np.array([1.0, 2.0]), threshold_m=1.5)
     assert not result.detected
     assert np.isinf(result.distance_m)
+
+
+def test_millimetre_image_is_scaled_to_metres():
+    image = np.zeros((10, 10), dtype=np.uint16)  # 0 is "no reading" in a 16UC1 depth image
+    image[5, 5] = 1500
+    image[0, 0] = 300  # outside the centre
+    result = minimum_depth(image, threshold_m=2.0, scale=0.001)
+    assert result.distance_m == 1.5 and result.detected

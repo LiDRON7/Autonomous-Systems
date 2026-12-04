@@ -110,9 +110,9 @@ class PerceptionNode(Node):
     def _on_depth(self, msg: Image) -> None:
         encoding = msg.encoding.lower()
         if encoding in {"32fc1", "32fc"}:
-            image = np.frombuffer(msg.data, dtype=np.float32)
+            image, scale = np.frombuffer(msg.data, dtype=np.float32), 1.0
         elif encoding in {"16uc1", "mono16"}:
-            image = np.frombuffer(msg.data, dtype=np.uint16).astype(np.float32) / 1000.0
+            image, scale = np.frombuffer(msg.data, dtype=np.uint16), 0.001  # millimetres
         else:
             self.get_logger().warning(f"Unsupported depth encoding: {msg.encoding}")
             return
@@ -124,6 +124,7 @@ class PerceptionNode(Node):
             image[:expected].reshape((msg.height, msg.width)),
             float(self.get_parameter("obstacle_threshold_m").value),
             float(self.get_parameter("depth_roi_ratio").value),
+            scale,
         )
         distance = Float32(data=result.distance_m)
         detected = Bool(data=result.detected)
