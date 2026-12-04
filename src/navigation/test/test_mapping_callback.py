@@ -24,7 +24,7 @@ def mission_methods(**overrides):
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in {
         '_on_depth_points', '_refresh_grid', '_plan', '_planning_goal', '_tick', '_publish_status',
-        '_navigate', '_hold', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh', '_leg_blocked',
+        '_navigate', '_hold', '_held', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh', '_leg_blocked',
     }]
     module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *methods], type_ignores=[])
     scope = dict(json=json, np=np, math=__import__("math"), point_cloud2=SimpleNamespace(read_points_numpy=lambda msg, **kw: msg.points),

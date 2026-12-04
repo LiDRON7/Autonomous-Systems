@@ -912,7 +912,7 @@ class MissionNode(Node):
         ):
             self.align_detour = False
             return True
-        self._setpoint(*self.hold_point, yaw)
+        self._setpoint(*self._held(), yaw)
         return False
 
     def _obstacle_reading_fresh(self) -> bool:
@@ -949,7 +949,7 @@ class MissionNode(Node):
         tolerance = float(self.get_parameter("arrival_tolerance_m").value)
         if self.escaping_buffer:
             assert self.hold_point is not None
-            target_z = self.hold_point[2]
+            target_z = self._held()[2]
             tolerance = min(tolerance, self.grid.resolution / 4.0)
             obstacles = chain(self.escape_observations, self.grid.observations)
             if not escape_leg_clear(self.position[:2], (north, east), obstacles, self.grid):
@@ -1046,8 +1046,16 @@ class MissionNode(Node):
         if status is not None and status.arming_state == VehicleStatus.ARMING_STATE_DISARMED:
             self._transition(MissionState.COMPLETE, "mission complete")
 
-    def _hold(self) -> None:
+    def _held(self) -> tuple[float, float, float] | None:
         target = self.hold_point or self.position
+        if target and self.destination and self.state not in {MissionState.PREFLIGHT, MissionState.TAKEOFF}:
+            # Never below flight height: each hold caught the drone a little lower as it sank and kept it there,
+            # 2 m lower after 6 s of holds on the 2026-12-04 flight.
+            return target[0], target[1], min(target[2], self._flight_z())
+        return target
+
+    def _hold(self) -> None:
+        target = self._held()
         if target:
             self._setpoint(*target, self.yaw)
 

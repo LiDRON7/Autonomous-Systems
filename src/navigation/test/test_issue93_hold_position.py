@@ -14,7 +14,7 @@ def mission():
     cls = next(n for n in ast.parse(source.read_text()).body
                if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
     names = {'_transition', '_cruise_z', '_flight_z', '_preflight', '_takeoff', '_navigate', '_approach',
-             '_landing_check', '_invalidate_start_authorization'}
+             '_landing_check', '_invalidate_start_authorization', '_hold', '_held'}
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     scope = dict(math=math, MissionState=MissionState, can_transition=can_transition,
                  VehicleCommand=SimpleNamespace(VEHICLE_CMD_DO_SET_MODE=176,
@@ -172,3 +172,20 @@ def test_destination_down_never_flies_below_cruise(down, flown):
     node._approach()
     assert node.targets[-1][:3] == (8., 0., flown)
     assert node.state == MissionState.LANDING_CHECK
+
+
+def test_hold_does_not_follow_a_sinking_drone_down():
+    # 2026-12-04 flight: every hold took the drone's height of the moment, so it settled 2 m lower in 6 s.
+    node, _ = mission()
+    node.takeoff_point = (0., 0., 0.)
+    node.destination = (10., 0., -5.)
+    node.state = MissionState.HOLD
+    for z in (-4.6, -4.0, -3.2):
+        node.position = (0., 0., z)
+        node.hold_point = node.position
+        node._hold()
+    assert [target[2] for target in node.targets] == [-5.] * 3
+    node.position = node.hold_point = (0., 0., -7.)  # Above flight height it holds where it is.
+    node._hold()
+    assert node.targets[-1][2] == -7.
+
