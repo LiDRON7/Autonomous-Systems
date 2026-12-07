@@ -25,7 +25,7 @@ The router owns the Pixhawk's USB port. Stop it (`docker stop mavlink-router`) b
 
 ## Upload the destination
 
-Open **Plan View**, create a plan with ordinary waypoints, and place the **last waypoint** at the intended destination. Press **Upload** and wait for successful completion. Saving a plan locally does not upload it. If you change the destination, upload again before Start. With #141, Start rereads the uploaded plan and selects its last waypoint; autonomy uses its configured cruise height and ignores plan altitudes. Uploading alone does not start flight.
+Open **Plan View**, create a plan with ordinary waypoints, and place the **last waypoint** at the intended destination. Press **Upload** and wait for successful completion. Saving a plan locally does not upload it. If you change the destination, upload again before Start. With #141, Start rereads the uploaded plan and selects its last waypoint. The Takeoff item's altitude sets the cruise height for that flight (2 to 15 m above the pad, otherwise Start refuses). Without a Takeoff item it flies at the configured `cruise_altitude_m`. Waypoint altitudes are ignored. Uploading alone does not start flight.
 
 ## Use the custom actions
 

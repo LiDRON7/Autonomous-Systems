@@ -31,9 +31,45 @@ Clone [Simulation](https://github.com/LiDRON7/Simulation) next to this repo, the
 
 `./scripts/sim_scenarios.sh` then flies every way a mission can end (A to B, around a tree, abort, pause, pilot takeover, a bad landing spot, crashes) and says PASS or FAIL; results are in the Simulation README. The simulator has no RC transmitter, so `simulation.yaml` sets `require_rc: false` and the preflight check skips the RC link there. On the drone it stays on. `./scripts/simulation.sh down` stops it. `DRONE=` in `Simulation/.env` picks the drone for both the simulator and the autonomy config. Machine setup (Linux, macOS, Windows) is in the Simulation README.
 
-## Fly a mission
+## Fly it from QGroundControl
 
-For QGroundControl controls, see the [operator guide](docs/qgc-operator-guide.md) and [action configuration](integration/qgc/README.md). This setup requires the compatible #139 bridge and #141 destination importer; check their validation status before use.
+You can run the whole flight from QGroundControl 5.1.5. Where it goes, how high it flies, and when it starts all come from there.
+
+<img src="docs/img/qgc-steps.svg" alt="Three steps in QGC: in Plan view set the Takeoff altitude and the last waypoint and press Upload, then press Start in the Actions menu, then use Pause, Resume, Abort or RTL while it flies">
+
+<img src="docs/img/flight-profile.svg" alt="Side view of a flight: climb from the pad to the cruise height, fly to the last waypoint around obstacles, land. A dashed line shows RTL flying home at RTL_RETURN_ALT">
+
+| You want to set | Where in QGC |
+| --- | --- |
+| Where it lands | The last waypoint of the plan. It ignores the waypoints before it and every waypoint's altitude. |
+| Cruise height | The altitude of the plan's Takeoff item, 2 to 15 m above the pad. Outside that, Start refuses and QGC shows why. With no Takeoff item it flies at `cruise_altitude_m` from the yaml (5 m). The height only counts for that one flight. |
+| Return home height | Only used when you press RTL, and then PX4 flies the drone home, not the autonomy. Set `RTL_RETURN_ALT` (the height it flies home at) and `RTL_DESCEND_ALT` (the height it comes down to over the pad) in Vehicle Setup > Parameters. |
+
+Don't use Fly View's Go to location, because it ends the autonomous mission. Don't use the Start Mission slider either: it flies PX4's own mission with no obstacle avoidance. The Pause button in QGC's toolbar hands the drone back to the pilot, so for a pause you can resume, use Pause in the Actions menu.
+
+### In simulation
+
+1. Start the simulator and the autonomy with `./scripts/simulation.sh up` (see [Run it in simulation](#run-it-in-simulation)).
+2. In `Sensor-Control-Data-Gathering`, start the QGC bridge with `docker compose up -d --build qgc-command-bridge`. Start only the bridge. The router in that file is for the real Pixhawk.
+3. Open QGC on the same machine. It connects by itself on UDP 14550.
+4. The first time, load the Actions file as the [operator guide](docs/qgc-operator-guide.md#load-the-controls) explains.
+5. In Plan view, set the Takeoff altitude and put the last waypoint where you want it to land. Press Upload.
+6. In Fly view, open Actions and press Start. Watch it fly in Gazebo. QGC's messages show each state change as `LIDRON_STATE:`.
+
+### In the field
+
+1. Plug in the battery and wait about two minutes. The Pi starts the autonomy, the bridge and the MAVLink router by itself.
+2. Join the drone's LiDRON Wi-Fi from the laptop and open QGC, which connects by itself. For the SiK radio or the university Wi-Fi, see the [operator guide](docs/qgc-operator-guide.md#fly-from-the-drones-wi-fi).
+3. Check that `RTL_RETURN_ALT` and `RTL_DESCEND_ALT` clear everything in the field.
+4. Make the plan as in simulation and press Upload.
+5. Once the pilot has the RC transmitter in hand, press Start.
+6. Pause, Resume and Abort are in the Actions menu. The pilot can take over at any time with the RC, or by switching QGC to Hold, Land or RTL.
+
+The autonomy and the bridge share the `SetGpsDestination` service, and two different builds of it can't talk to each other. After you pull a version that changes it, rebuild both on the Pi with `docker compose ... up -d --build` in each repo.
+
+## Fly from a terminal
+
+You can also fly without QGC, using ROS commands inside the autonomy container. `scripts/sim_scenarios.sh` flies this way.
 
 ```bash
 docker exec -it lidron_autonomy bash
@@ -86,7 +122,7 @@ recording to check recovery. Run the automated tests with
 
 ## How it decides
 
-It only starts after a preflight check that passed in the last 30 seconds: every input fresh, PX4's own checks passed, disarmed, battery fine, no failsafe flags, and a GPS 3D fix with at least 8 satellites. Then it climbs to 5 m above the pad and flies toward the goal on an A* path through the camera's obstacle map, replanning when something shows up. At the goal Huntsman checks the ground with the LiDAR (flat, smooth, nothing sticking up, no drop-off like a crate edge). If the spot is unsafe it tries up to 8 nearby spots, and if none is safe it lands where it is. If any input goes stale it hovers, and after the hold timeout it lands.
+It only starts after a preflight check that passed in the last 30 seconds: every input fresh, PX4's own checks passed, disarmed, battery fine, no failsafe flags, and a GPS 3D fix with at least 8 satellites. Then it climbs to the cruise height above the pad (5 m unless the plan's Takeoff altitude says otherwise) and flies toward the goal on an A* path through the camera's obstacle map, replanning when something shows up. At the goal Huntsman checks the ground with the LiDAR (flat, smooth, nothing sticking up, no drop-off like a crate edge). If the spot is unsafe it tries up to 8 nearby spots, and if none is safe it lands where it is. If any input goes stale it hovers, and after the hold timeout it lands.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/algorithm-logic-dark.png">
