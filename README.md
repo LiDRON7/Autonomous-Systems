@@ -43,7 +43,7 @@ You can run the whole flight from QGroundControl 5.1.5. Where it goes, how high 
 | --- | --- |
 | Where it lands | The last waypoint of the plan. It ignores the waypoints before it and every waypoint's altitude. |
 | Cruise height | The altitude of the plan's Takeoff item, 2 to 15 m above the pad. Outside that, Start refuses and QGC shows why. With no Takeoff item it flies at `cruise_altitude_m` from the yaml (5 m). The height only counts for that one flight. |
-| Return home height | Only used when you press RTL, and then PX4 flies the drone home, not the autonomy. Set `RTL_RETURN_ALT` (the height it flies home at) and `RTL_DESCEND_ALT` (the height it comes down to over the pad) in Vehicle Setup > Parameters. |
+| Return home height | Only used when you press RTL, and then PX4 flies the drone home, not the autonomy. Set `RTL_RETURN_ALT` (the height it flies home at) and `RTL_DESCEND_ALT` (the height it comes down to over the pad) in Vehicle Configuration > Parameters. |
 
 Don't use Fly View's Go to location, because it ends the autonomous mission. Don't use the Start Mission slider either: it flies PX4's own mission with no obstacle avoidance. The Pause button in QGC's toolbar hands the drone back to the pilot, so for a pause you can resume, use Pause in the Actions menu.
 
@@ -58,14 +58,65 @@ Don't use Fly View's Go to location, because it ends the autonomous mission. Don
 
 ### In the field
 
-1. Plug in the battery and wait about two minutes. The Pi starts the autonomy, the bridge and the MAVLink router by itself.
-2. Join the drone's LiDRON Wi-Fi from the laptop and open QGC, which connects by itself. For the SiK radio or the university Wi-Fi, see the [operator guide](docs/qgc-operator-guide.md#fly-from-the-drones-wi-fi).
-3. Check that `RTL_RETURN_ALT` and `RTL_DESCEND_ALT` clear everything in the field.
-4. Make the plan as in simulation and press Upload.
-5. Once the pilot has the RC transmitter in hand, press Start.
-6. Pause, Resume and Abort are in the Actions menu. The pilot can take over at any time with the RC, or by switching QGC to Hold, Land or RTL.
+#### Before you leave (only after pulling new code)
 
-The autonomy and the bridge share the `SetGpsDestination` service, and two different builds of it can't talk to each other. After you pull a version that changes it, rebuild both on the Pi with `docker compose ... up -d --build` in each repo.
+The autonomy and the QGC bridge share the `SetGpsDestination` service, and two different builds of it can't talk to each other. When either one changes, rebuild both on the Pi while it is on the lab Wi-Fi:
+
+```bash
+ssh lidron-cranberry@lidron-cranberry
+cd ~/LiDRON/Autonomous-Systems && git pull && docker compose -f integration/compose.hardware.yml up -d --build
+cd ~/LiDRON/Sensor-Control-Data-Gathering && git pull && docker compose up -d --build qgc-command-bridge
+```
+
+#### 1. Connect
+
+1. Put the drone on the takeoff spot and plug in the battery. Wait about two minutes while the Pi starts the autonomy, the bridge and the MAVLink router.
+2. On the laptop, join the Wi-Fi network **LiDRON**.
+3. Open QGC. It connects by itself, and the drone shows up on the map with its GPS position. For the SiK radio, see the [operator guide](docs/qgc-operator-guide.md#fly-from-the-drones-wi-fi).
+
+#### 2. Make the plan
+
+1. Click the QGC logo at the top left and pick **Plan**.
+2. Click **Takeoff** in the left toolbar. In the Takeoff item on the right, set **Altitude** to the cruise height. Use **5 m** unless you have a reason to change it. It must be from 2 to 15 m, and the altitude mode must stay at QGC's default, relative to launch.
+3. Click **Waypoint** in the left toolbar, then click the map where the drone should land. If there are several waypoints, only the last one counts.
+4. Click **Upload** at the top and wait until it no longer says the upload is required. Saving the plan to a file doesn't upload it.
+
+#### 3. Set the return height
+
+These only matter if someone presses RTL. Then PX4 flies home by itself, with no obstacle avoidance.
+
+1. Click the QGC logo, then **Vehicle Configuration**, then **Parameters**.
+2. Type `RTL_RETURN_ALT` in the search box, click it, enter the height it should fly home at, and click **Save**. It must be higher than anything between the landing spot and the pad.
+3. Do the same for `RTL_DESCEND_ALT`, the height it comes down to over the pad before it lands. Keep it at or below `RTL_RETURN_ALT`.
+
+PX4 keeps these values after a reboot, so you only set them again when the field changes.
+
+#### 4. Fly
+
+1. Go back to **Fly** view (QGC logo, then Fly).
+2. The pilot holds the RC transmitter, ready to take over.
+3. Open **Actions** and press **Start**. Start runs the preflight check, arms and takes off. If the check fails it doesn't fly, and QGC's message list says why (`LIDRON_START:`).
+4. Watch the messages (`LIDRON_STATE:`). It climbs, flies to the waypoint, and lands. It is done when it says `COMPLETE` and the motors stop.
+
+While it flies:
+
+| To | Do this |
+| --- | --- |
+| Hover and wait | Actions > **Pause**, then Actions > **Resume** to carry on |
+| Land where it is | Actions > **Abort** |
+| Fly it home | Switch the flight mode to **Return** (RTL) |
+| Fly it yourself | Flip the flight mode switch on the RC, for example to Position. Moving the sticks alone doesn't take over, because Widow's `COM_RC_OVERRIDE` is 1. The autonomy stops and won't take the drone back. |
+
+#### Change things
+
+| To change | Where | Then |
+| --- | --- | --- |
+| Where it lands | Drag the last waypoint in Plan view | Upload, then Start |
+| Cruise height for this flight | The Takeoff item's Altitude in Plan view | Upload, then Start |
+| Default cruise height (no Takeoff item) | `cruise_altitude_m` in `src/bringup/config/hardware.yaml` on the Pi | `docker restart lidron_autonomy` |
+| Return home height | `RTL_RETURN_ALT` and `RTL_DESCEND_ALT` in Parameters | Save |
+
+You can't change a plan during a flight. Land first, then upload the new one and press Start again.
 
 ## Fly from a terminal
 
