@@ -58,15 +58,29 @@ Don't use Fly View's Go to location, because it ends the autonomous mission. Don
 
 ### In the field
 
-#### Before you leave (only after pulling new code)
+#### The day before
 
-The autonomy and the QGC bridge share the `SetGpsDestination` service, and two different builds of it can't talk to each other. When either one changes, rebuild both on the Pi while it is on the lab Wi-Fi:
+Do this once, on the lab Wi-Fi. After that you don't run anything in the field: every container has `restart: unless-stopped`, so they all come up by themselves when you plug in the battery, and the autonomy only rebuilds when its code changed.
 
 ```bash
 ssh lidron-cranberry@lidron-cranberry
-cd ~/LiDRON/Autonomous-Systems && git pull && docker compose -f integration/compose.hardware.yml up -d --build
-cd ~/LiDRON/Sensor-Control-Data-Gathering && git pull && docker compose up -d --build qgc-command-bridge
+cd ~/LiDRON/Autonomous-Systems && git fetch && git checkout Release-1.0 && git pull
+docker compose -f integration/compose.hardware.yml up -d --build
+cd ~/LiDRON/Sensor-Control-Data-Gathering && git fetch && git checkout Release-1.0 && git pull
+docker compose up -d --build px4-agent oak-d mavlink-router qgc-command-bridge   # Huntsman: add velodyne
 ```
+
+Both repos must be on the same release. The autonomy and the QGC bridge share the `SetGpsDestination` service, and two different builds of it can't talk to each other.
+
+Then check it, and wait until the autonomy has finished building (a few minutes when its code changed):
+
+```bash
+docker ps --format '{{.Names}}  {{.Status}}'   # lidron_autonomy, qgc-command-bridge, mavlink-router, px4-agent, oak-d all "Up"
+docker logs --tail 5 lidron_autonomy           # ends with the nodes running, not colcon
+sudo reboot                                    # optional: proves it all comes back by itself
+```
+
+If you stopped a container on purpose (like `docker stop mavlink-router` for `getlog.py`), it stays stopped after a reboot too. Start it again with `docker start mavlink-router` before you pack up.
 
 #### 1. Connect
 
