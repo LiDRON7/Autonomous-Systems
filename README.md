@@ -72,11 +72,10 @@ cd ~/LiDRON/Sensor-Control-Data-Gathering && git pull && docker compose up -d --
 
 The SiK radio is the main link. Everything goes over it (the map, the plan upload, the Actions and their replies) except the camera video, which needs Wi-Fi. The radio reaches much further than the Pi's Wi-Fi, so out of Wi-Fi range you only lose the video.
 
-```
-  Laptop (QGC) <--- SiK radio ---> Pixhawk <--- USB ---> Pi (bridge + autonomy)
-       ^                                                  |
-       +------------ LiDRON Wi-Fi, video only ------------+
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/qgc-links-dark.png">
+  <img alt="QGC on the laptop reaches the Pixhawk over the SiK radio, the Pixhawk passes it to the Pi over USB, the Pi sends video back over the LiDRON Wi-Fi, and the pilot's RC transmitter has its own link to the Pixhawk" src="docs/architecture/qgc-links-light.png">
+</picture>
 
 1. Put the drone on the takeoff spot and plug in the battery. Wait about two minutes while the Pi starts the autonomy, the bridge and the MAVLink router.
 2. Plug the ground SiK radio into the laptop's USB.
