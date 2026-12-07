@@ -144,6 +144,7 @@ class MissionNode(Node):
 
         self.offboard_seen = False
         self.use_cruise_altitude = False
+        self.cruise_override: float | None = None
 
         self.stamps: dict[str, float | None] = {
             "position": None,
@@ -448,6 +449,7 @@ class MissionNode(Node):
             return response
         self._invalidate_start_authorization()
         self.use_cruise_altitude = False
+        self.cruise_override = None
         self.destination = request.north, request.east, request.down
         self.original_destination = self.destination
         response.accepted = True
@@ -458,6 +460,12 @@ class MissionNode(Node):
         if self.reference is None:
             response.accepted = False
             response.message = "PX4 global home reference is unavailable"
+            return response
+        height = request.cruise_altitude_m
+        # Above the 1.5 m map band and prop wash, below where the depth camera stops seeing the ground.
+        if height and not 2.0 <= height <= 15.0:
+            response.accepted = False
+            response.message = f"cruise height {height:g} m is outside 2 to 15 m"
             return response
         local = gps_to_ned(
             request.latitude, request.longitude,
@@ -470,6 +478,7 @@ class MissionNode(Node):
         response = self._set_local(local_request, response)
         if response.accepted:
             self.use_cruise_altitude = request.use_cruise_altitude
+            self.cruise_override = height or None
         return response
 
     def _on_preflight_result(self, msg: String) -> None:
@@ -801,7 +810,7 @@ class MissionNode(Node):
     def _cruise_z(self) -> float:
         # Height above where the drone stood at preflight, not above PX4's origin, which drifts on the pad.
         ground = self.takeoff_point[2] if self.takeoff_point else 0.0
-        return ground - abs(float(self.get_parameter("cruise_altitude_m").value))
+        return ground - abs(float(self.cruise_override or self.get_parameter("cruise_altitude_m").value))
 
     def _flight_z(self) -> float:
         # Never below cruise height: a destination's "down" only counts when it is higher (NED, up is negative).
