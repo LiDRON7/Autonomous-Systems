@@ -2,38 +2,13 @@
 
 This code flies the drone on its own. It maps obstacles with the OAK-D camera, plans a path with A*, sends the flight commands to PX4 and checks the landing spot with the LiDAR. The same container runs in simulation and on the drone's Raspberry Pi 5 (ROS 2 Jazzy, PX4 v1.15).
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/data-flow-dark.png">
-  <img alt="How data moves from the sensors to PX4" src="docs/architecture/data-flow-light.png">
-</picture>
+1. [Fly it in the field](#1-fly-it-in-the-field)
+2. [Test it in simulation](#2-test-it-in-simulation)
+3. [How it works](#3-how-it-works)
 
-## Run it on the drone
+## 1. Fly it in the field
 
-1. Start the sensor containers from [Sensor-Control-Data-Gathering](https://github.com/LiDRON7/Sensor-Control-Data-Gathering).
-2. Tell the Pi which drone it is, once: `echo DRONE=widow > integration/.env` (or `DRONE=huntsman`). It refuses to start without it.
-3. Start autonomy:
-
-   ```bash
-   docker compose -f integration/compose.hardware.yml up -d --build
-   ```
-
-It loads `src/bringup/config/hardware.yaml`, then that drone's own numbers (`widow.yaml` or `huntsman.yaml`: camera position, LiDAR mount), and waits. Nothing flies until you start a mission. The first build on the Pi is slow because it compiles the PX4 messages.
-
-`hardware.yaml` sets `require_lidar: false`, so the drone lands at the destination without checking the ground. Widow has no LiDAR, so it stays that way. For Huntsman, change it to `true` once the LiDAR is mounted and its cloud looks right in RViz.
-
-## Run it in simulation
-
-Clone [Simulation](https://github.com/LiDRON7/Simulation) next to this repo, then:
-
-```bash
-./scripts/simulation.sh up
-```
-
-`./scripts/sim_scenarios.sh` then flies every way a mission can end (A to B, around a tree, abort, pause, pilot takeover, a bad landing spot, crashes) and says PASS or FAIL; results are in the Simulation README. The simulator has no RC transmitter, so `simulation.yaml` sets `require_rc: false` and the preflight check skips the RC link there. On the drone it stays on. `./scripts/simulation.sh down` stops it. `DRONE=` in `Simulation/.env` picks the drone for both the simulator and the autonomy config. Machine setup (Linux, macOS, Windows) is in the Simulation README.
-
-## Fly it from QGroundControl
-
-You can run the whole flight from QGroundControl 5.1.5. Where it goes, how high it flies, and when it starts all come from there.
+You run the whole flight from QGroundControl 5.1.5. Where it goes, how high it flies, and when it starts all come from there.
 
 <img src="docs/img/qgc-steps.svg" alt="Three steps in QGC: in Plan view set the Takeoff altitude and the last waypoint and press Upload, then press Start in the Actions menu, then use Pause, Resume, Abort or RTL while it flies">
 
@@ -47,18 +22,7 @@ You can run the whole flight from QGroundControl 5.1.5. Where it goes, how high 
 
 Don't use Fly View's Go to location, because it ends the autonomous mission. Don't use the Start Mission slider either: it flies PX4's own mission with no obstacle avoidance. The Pause button in QGC's toolbar hands the drone back to the pilot, so for a pause you can resume, use Pause in the Actions menu.
 
-### In simulation
-
-1. Start the simulator and the autonomy with `./scripts/simulation.sh up` (see [Run it in simulation](#run-it-in-simulation)).
-2. In `Sensor-Control-Data-Gathering`, start the QGC bridge with `docker compose up -d --build qgc-command-bridge`. Start only the bridge. The router in that file is for the real Pixhawk.
-3. Open QGC on the same machine. It connects by itself on UDP 14550.
-4. The first time, load the Actions file as the [operator guide](docs/qgc-operator-guide.md#load-the-controls) explains.
-5. In Plan view, set the Takeoff altitude and put the last waypoint where you want it to land. Press Upload.
-6. In Fly view, open Actions and press Start. Watch it fly in Gazebo. QGC's messages show each state change as `LIDRON_STATE:`.
-
-### In the field
-
-#### The day before
+### The day before
 
 Do this once, on the lab Wi-Fi. After that you don't run anything in the field: every container has `restart: unless-stopped`, so they all come up by themselves when you plug in the battery, and the autonomy only rebuilds when its code changed.
 
@@ -82,7 +46,11 @@ sudo reboot                                    # optional: proves it all comes b
 
 If you stopped a container on purpose (like `docker stop mavlink-router` for `getlog.py`), it stays stopped after a reboot too. Start it again with `docker start mavlink-router` before you pack up.
 
-#### 1. Connect
+On a new Pi, follow [Pi setup](https://github.com/LiDRON7/Sensor-Control-Data-Gathering/blob/main/docs/pi-setup.md) first, and tell it which drone it is, once: `echo DRONE=widow > integration/.env` (or `DRONE=huntsman`). The autonomy refuses to start without it. It loads `src/bringup/config/hardware.yaml`, then that drone's own numbers (`widow.yaml` or `huntsman.yaml`: camera position, LiDAR mount), and waits. Nothing flies until you press Start. The very first build takes about an hour because it compiles the PX4 messages.
+
+`hardware.yaml` sets `require_lidar: false`, so the drone lands at the destination without checking the ground. Widow has no LiDAR, so it stays that way. For Huntsman, change it to `true` once the LiDAR is mounted and its cloud looks right in RViz.
+
+### Step 1: connect
 
 The SiK radio is the main link. Everything goes over it (the map, the plan upload, the Actions and their replies) except the camera video, which needs Wi-Fi. The radio reaches much further than the Pi's Wi-Fi, so out of Wi-Fi range you only lose the video.
 
@@ -96,14 +64,16 @@ The SiK radio is the main link. Everything goes over it (the map, the plan uploa
 3. Open QGC. It finds the radio by itself (57600 baud), and the drone shows up on the map with its GPS position.
 4. For video, also join the Wi-Fi network **LiDRON** on the laptop. QGC then shows the same drone on two links, and the video starts by itself. The first time, set Application Settings > General > Video to Source **UDP h.264 Video Stream**, port **5600**.
 
-#### 2. Make the plan
+The first time on a laptop, also load the Actions file as the [operator guide](docs/qgc-operator-guide.md#load-the-controls) explains.
+
+### Step 2: make the plan
 
 1. Click the QGC logo at the top left and pick **Plan**.
 2. Click **Takeoff** in the left toolbar. In the Takeoff item on the right, set **Altitude** to the cruise height. Use **5 m** unless you have a reason to change it. It must be from 2 to 15 m, and the altitude mode must stay at QGC's default, relative to launch.
 3. Click **Waypoint** in the left toolbar, then click the map where the drone should land. If there are several waypoints, only the last one counts.
 4. Click **Upload** at the top and wait until it no longer says the upload is required. Saving the plan to a file doesn't upload it.
 
-#### 3. Set the return height
+### Step 3: set the return height
 
 These only matter if someone presses RTL. Then PX4 flies home by itself, with no obstacle avoidance.
 
@@ -113,7 +83,7 @@ These only matter if someone presses RTL. Then PX4 flies home by itself, with no
 
 PX4 keeps these values after a reboot, so you only set them again when the field changes.
 
-#### 4. Fly
+### Step 4: fly
 
 1. Go back to **Fly** view (QGC logo, then Fly).
 2. The pilot holds the RC transmitter, ready to take over.
@@ -129,7 +99,7 @@ While it flies:
 | Fly it home | Switch the flight mode to **Return** (RTL) |
 | Fly it yourself | Flip the flight mode switch on the RC, for example to Position. Moving the sticks alone doesn't take over, because Widow's `COM_RC_OVERRIDE` is 1. The autonomy stops and won't take the drone back. |
 
-#### Change things
+### Change things
 
 | To change | Where | Then |
 | --- | --- | --- |
@@ -140,7 +110,46 @@ While it flies:
 
 You can't change a plan during a flight. Land first, then upload the new one and press Start again.
 
-## Fly from a terminal
+### After the flight: print a mission timeline
+
+On the ground computer, install the reader dependencies in a Python virtual environment with
+`python -m pip install 'mcap>=1.7,<2' 'rosbags>=0.11,<0.12'`. Run from the repository root:
+
+```bash
+python scripts/mission_timeline.py /path/to/copied-flight-directory
+```
+
+You can also pass the bag directory or an individual MCAP segment. The reader uses the ROS
+message definitions embedded in the bag. It prints autonomy status, preflight results, PX4
+arming and mode changes, and unsuccessful command acknowledgements. Earlier events have
+negative times relative to PX4 arming. If the clock offset is unavailable, the first recorded
+armed sample may serve as an approximate origin. A bag without an armed sample is labeled as
+elapsed time from its first event. After an interrupted recording, the reader prints the
+events from complete readable records and warns about the unreadable tail.
+
+## 2. Test it in simulation
+
+### Start it
+
+Clone [Simulation](https://github.com/LiDRON7/Simulation) next to this repo, then:
+
+```bash
+./scripts/simulation.sh up
+```
+
+`DRONE=` in `Simulation/.env` picks the drone for both the simulator and the autonomy config. The simulator has no RC transmitter, so `simulation.yaml` sets `require_rc: false` and the preflight check skips the RC link there. On the drone it stays on. `./scripts/simulation.sh down` stops it. Machine setup (Linux, macOS, Windows) is in the Simulation README.
+
+### Fly it from QGC
+
+The same steps as in the field, with the simulator in place of the drone.
+
+1. In `Sensor-Control-Data-Gathering`, start the QGC bridge with `docker compose up -d --build qgc-command-bridge`. Start only the bridge. The router in that file is for the real Pixhawk.
+2. Open QGC on the same machine. It connects by itself on UDP 14550.
+3. The first time, load the Actions file as the [operator guide](docs/qgc-operator-guide.md#load-the-controls) explains.
+4. In Plan view, set the Takeoff altitude and put the last waypoint where you want it to land. Press Upload.
+5. In Fly view, open Actions and press Start. Watch it fly in Gazebo. QGC's messages show each state change as `LIDRON_STATE:`.
+
+### Fly it from a terminal
 
 You can also fly without QGC, using ROS commands inside the autonomy container. `scripts/sim_scenarios.sh` flies this way.
 
@@ -163,48 +172,9 @@ source /autonomy/install/setup.bash
 
 The pilot can take over at any time with the RC transmitter, or switch to Land, Hold or RTL in QGroundControl. Any mode change away from Offboard stops the autonomy, and so does a PX4 failsafe: it sends nothing more until the drone is disarmed and you start a new mission.
 
-## Print a mission timeline
+### Run every scenario
 
-On the ground computer, install the reader dependencies in a Python virtual environment with
-`python -m pip install 'mcap>=1.7,<2' 'rosbags>=0.11,<0.12'`. Run from the repository root:
-
-```bash
-python scripts/mission_timeline.py /path/to/copied-flight-directory
-```
-
-You can also pass the bag directory or an individual MCAP segment. The reader uses the ROS
-message definitions embedded in the bag. It prints autonomy status, preflight results, PX4
-arming and mode changes, and unsuccessful command acknowledgements. Earlier events have
-negative times relative to PX4 arming. If the clock offset is unavailable, the first recorded
-armed sample may serve as an approximate origin. A bag without an armed sample is labeled as
-elapsed time from its first event. After an interrupted recording, the reader prints the
-events from complete readable records and warns about the unreadable tail.
-
-For a Gazebo check, start recording before preflight inside `lidron_autonomy`:
-
-```bash
-ros2 bag record -s mcap -o /tmp/issue145-flight /autonomy/status /autonomy/preflight_result /fmu/out/vehicle_status /fmu/out/vehicle_command_ack /fmu/out/timesync_status
-```
-
-Use the obstacle route in `scripts/sim_scenarios.sh` (the `avoid` scenario). While the
-mission is active, pause and resume with `/autonomy/enable` set to `false` then `true`,
-then call `/autonomy/abort`. Record through PX4 disarming. Verify that the hold reason,
-resume, abort, and PX4 mode changes appear in time order. Use a separate interrupted
-recording to check recovery. Run the automated tests with
-`python -m pytest scripts/test_mission_timeline.py`.
-
-## How it decides
-
-It only starts after a preflight check that passed in the last 30 seconds: every input fresh, PX4's own checks passed, disarmed, battery fine, no failsafe flags, and a GPS 3D fix with at least 8 satellites. Then it climbs to the cruise height above the pad (5 m unless the plan's Takeoff altitude says otherwise) and flies toward the goal on an A* path through the camera's obstacle map, replanning when something shows up. At the goal Huntsman checks the ground with the LiDAR (flat, smooth, nothing sticking up, no drop-off like a crate edge). If the spot is unsafe it tries up to 8 nearby spots, and if none is safe it lands where it is. If any input goes stale it hovers, and after the hold timeout it lands.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/algorithm-logic-dark.png">
-  <img alt="Mission decision loop and landing check" src="docs/architecture/algorithm-logic-light.png">
-</picture>
-
-## In the simulator
-
-These come from the runs on my Ubuntu PC (RTX 3060 Ti, real time, camera and LiDAR on). Every scenario and its result is in the [Simulation README](https://github.com/LiDRON7/Simulation#test-every-way-a-mission-can-end).
+`./scripts/sim_scenarios.sh` flies every way a mission can end (A to B, around a tree, abort, pause, pilot takeover, a bad landing spot, crashes) and says PASS or FAIL. These come from the runs on my Ubuntu PC (RTX 3060 Ti, real time, camera and LiDAR on). Every scenario and its result is in the [Simulation README](https://github.com/LiDRON7/Simulation#test-every-way-a-mission-can-end).
 
 | | |
 | --- | --- |
@@ -214,11 +184,41 @@ These come from the runs on my Ubuntu PC (RTX 3060 Ti, real time, camera and LiD
 | <img src="docs/img/crate-after.png" width="420" alt="Huntsman refusing to land on a crate"> | Sent onto a 1 m crate, Huntsman refuses the lid and lands next to it (#124). |
 | <img src="docs/img/avoid-rate.png" width="420" alt="How close each drone came to the tree over every run"> | How close each drone came to the tree over every avoid run (#126). |
 
+### Check a mission timeline
+
+Start recording before preflight inside `lidron_autonomy`:
+
+```bash
+ros2 bag record -s mcap -o /tmp/issue145-flight /autonomy/status /autonomy/preflight_result /fmu/out/vehicle_status /fmu/out/vehicle_command_ack /fmu/out/timesync_status
+```
+
+Use the obstacle route in `scripts/sim_scenarios.sh` (the `avoid` scenario). While the
+mission is active, pause and resume with `/autonomy/enable` set to `false` then `true`,
+then call `/autonomy/abort`. Record through PX4 disarming. Verify that the hold reason,
+resume, abort, and PX4 mode changes appear in time order. Use a separate interrupted
+recording to check recovery. Print it as in [After the flight](#after-the-flight-print-a-mission-timeline). Run the automated tests with
+`python -m pytest scripts/test_mission_timeline.py`.
+
+## 3. How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/data-flow-dark.png">
+  <img alt="How data moves from the sensors to PX4" src="docs/architecture/data-flow-light.png">
+</picture>
+
+It only starts after a preflight check that passed in the last 30 seconds: every input fresh, PX4's own checks passed, disarmed, battery fine, no failsafe flags, and a GPS 3D fix with at least 8 satellites. Then it climbs to the cruise height above the pad (5 m unless the plan's Takeoff altitude says otherwise) and flies toward the goal on an A* path through the camera's obstacle map, replanning when something shows up. At the goal Huntsman checks the ground with the LiDAR (flat, smooth, nothing sticking up, no drop-off like a crate edge). If the spot is unsafe it tries up to 8 nearby spots, and if none is safe it lands where it is. If any input goes stale it hovers, and after the hold timeout it lands.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/architecture/algorithm-logic-dark.png">
+  <img alt="Mission decision loop and landing check" src="docs/architecture/algorithm-logic-light.png">
+</picture>
+
 ## More
 
 - [Connect to the Pi](https://github.com/LiDRON7/Sensor-Control-Data-Gathering/blob/main/docs/connect-to-pi.md): how to SSH into the drone's Pi, at the university or in the field.
 - [Pi setup](https://github.com/LiDRON7/Sensor-Control-Data-Gathering/blob/main/docs/pi-setup.md): wire the drone's Pi, start the containers and check everything works.
 - [Pi known issues](https://github.com/LiDRON7/Sensor-Control-Data-Gathering/blob/main/docs/pi-known-issues.md): every problem we hit on the Pi, why, and the fix.
+- [QGC operator guide](docs/qgc-operator-guide.md): every QGC action and what to do when one fails.
 - [docs/topics.md](docs/topics.md): every topic and service, who sends it and who uses it.
 - [docs/reference.md](docs/reference.md): parameters, tests and troubleshooting.
 - `docs/architecture/`: the diagrams. Open the `.excalidraw` files at [excalidraw.com](https://excalidraw.com) to edit them.
