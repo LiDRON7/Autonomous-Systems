@@ -18,7 +18,34 @@ services:
       # The sensor containers run as other users, so Fast DDS shared memory fails; use UDP.
       - FASTDDS_BUILTIN_TRANSPORTS=UDPv4
       - AUTONOMY_CONFIG=hardware
+      # Node output also to files on the mounted repo: docker logs kept nothing of the 2026-12-08 flight.
+      - ROS_LOG_DIR=/autonomy/log/ros
       # No default on purpose: each Pi says which drone it is in integration/.env (DRONE=widow or DRONE=huntsman).
       - DRONE=${DRONE:?set DRONE=widow or DRONE=huntsman in integration/.env}
     volumes:
       - ..:/autonomy
+
+  # Flight recorder: no rosbag existed for the 2026-12-08 failure. Starts at boot like the rest; bags over 3 days old
+  # are deleted first. The 1280x800 depth image is ~2 MB/s, so only the sparse cloud is kept.
+  recorder:
+    image: lidron-autonomy:jazzy-px4-1.15
+    container_name: lidron_recorder
+    network_mode: host
+    ipc: host
+    init: true
+    restart: unless-stopped
+    environment:
+      - ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}
+      - FASTDDS_BUILTIN_TRANSPORTS=UDPv4
+    volumes:
+      - ..:/autonomy
+    entrypoint:
+      - bash
+      - -c
+      - >-
+        source /opt/ros/jazzy/setup.bash && source /opt/px4_ws/install/setup.bash &&
+        mkdir -p /autonomy/log/bags && find /autonomy/log/bags -mindepth 1 -maxdepth 1 -mtime +3 -exec rm -rf {} + ;
+        exec ros2 bag record -s mcap --max-bag-duration 300 -o /autonomy/log/bags/$$(date +%Y%m%d-%H%M%S)
+        /oakd/depth/points /perception/obstacle_detected /perception/obstacle_distance /autonomy/state /autonomy/status
+        /autonomy/path /autonomy/occupancy_grid /fmu/out/vehicle_local_position /fmu/out/vehicle_attitude
+        /fmu/out/vehicle_status /fmu/in/trajectory_setpoint /fmu/in/vehicle_command
