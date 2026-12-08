@@ -49,7 +49,7 @@ mission:
     destination.down: -5.0
     cruise_altitude_m: 5.0
     arrival_tolerance_m: 0.75
-    sensor_timeout_s: 1.5
+    sensor_timeout_s: 0.75  # same as hardware.yaml
     hold_timeout_s: 8.0
     mission_timeout_s: 300.0
     # Same map as hardware.yaml, so the simulator tests what flies. 0.5 m cells with a 1.0 m margin let a path pass
@@ -60,6 +60,8 @@ mission:
     # Long enough to remember an obstacle while the camera looks away from it, like escaping backwards and turning
     # round (about 5 s in a popup recording). At 1.5 s the map forgot the wall and planned straight back through it.
     map.expiry_s: 8.0
+    # A cell needs 3 points in one frame: single stray stereo matches kept the drone boxed in (2026-12-08).
+    map.min_points: 3
     map.min_height_m: -1.5
     map.max_height_m: 1.5
     landing_confirmations: 8

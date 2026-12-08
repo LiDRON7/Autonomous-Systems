@@ -102,3 +102,12 @@ def test_frame_keeps_one_measured_point_per_cell():
     grid.observe([(5.2, 5.2), (5.9, 5.1), (6.1, 5.1), (float("nan"), 1.0)], (0.0, 0.0), now_s=1.0)
     assert len(grid.observations) == 2 and (6.1, 5.1) in grid.observations
     assert set(grid.occupied) == {(5, 5), (6, 5)}
+
+
+def test_single_stray_point_is_not_an_obstacle():
+    grid = RollingGrid(resolution=0.4, inflation_m=0.0, min_points=3)
+    origin = grid.origin_around((0.0, 0.0))
+    grid.observe([(2.0, 2.0)], origin, 0.0)
+    assert not grid.occupied
+    grid.observe([(5.0, 5.0), (5.1, 5.05), (5.05, 5.1)], origin, 0.1)
+    assert grid.to_cell((5.0, 5.0), origin) in grid.occupied

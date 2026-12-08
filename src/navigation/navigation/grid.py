@@ -16,6 +16,8 @@ class RollingGrid:
     inflation_m: float = 1.0
     expiry_s: float = 2.0
     max_observations: int = 5000
+    # Points a cell needs in one frame to count. A stray stereo match is a single point; a real surface gives many.
+    min_points: int = 1
     occupied: dict[Cell, float] = field(default_factory=dict)
     observations: dict[Point, float] = field(default_factory=dict)
 
@@ -53,7 +55,8 @@ class RollingGrid:
             # thinned to this anyway, one point at a time in Python, 15 ms a frame.
             cells = np.floor((new - origin) / self.resolution).astype(np.int64)
             # One int key per cell: np.unique over rows sorted them as raw bytes, 4 ms a frame on the Pi.
-            _, first = np.unique(cells[:, 0] * (1 << 32) + cells[:, 1], return_index=True)
+            _, first, counts = np.unique(cells[:, 0] * (1 << 32) + cells[:, 1], return_index=True, return_counts=True)
+            first = first[counts >= self.min_points]
             self.observations.update(dict.fromkeys(map(tuple, new[first].tolist()), now_s))
         self.expire(now_s)
         if len(self.observations) > self.max_observations:
