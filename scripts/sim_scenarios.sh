@@ -61,6 +61,9 @@ track() {
 }
 
 # How many times the mission has gone to REPLANNING so far (a replan can last one 0.1 s tick, too short to poll).
+# Simulation/config/depth_relay.py knobs: bad stereo matches, range noise, a ghost patch that follows the camera.
+relay() { ros "timeout 20 ros2 param set /depth_relay $1 $2" >/dev/null; }
+
 replans() { docker logs lidron_autonomy 2>&1 | grep -c -- "-> REPLANNING"; }
 
 # Wait until the mission state is $1, for at most $2 seconds. Any further arguments are states that fail it.
@@ -101,6 +104,7 @@ settle() {
   if armed; then echo "  (landing the leftover flight)"; px4 commander land >/dev/null; wait_disarmed 180 || true; fi
   ros "timeout 20 ros2 param set /mission mission_timeout_s 300.0" >/dev/null
   ros "timeout 20 ros2 param set /mission cruise_altitude_m 5.0" >/dev/null
+  relay speckle "${DEPTH_SPECKLE:-0.02}"; relay noise 0.005; relay ghost_m 0.0
   px4 param set SIM_BAT_DRAIN 60 >/dev/null; px4 param set SIM_BAT_MIN_PCT 50 >/dev/null
   px4 param set BAT_LOW_THR 0.15 >/dev/null; px4 param set BAT_CRIT_THR 0.07 >/dev/null; px4 param set BAT_EMERGEN_THR 0.05 >/dev/null
 }
@@ -135,19 +139,60 @@ scenario_avoid() {
 }
 
 scenario_abort() {
+  read -r e0 n0 _ <<<"$(pose)"
   fly 24.0 12.0
   wait_state NAVIGATING 200 ABORT PILOT_OVERRIDE || return
   sim_sleep 4
-  read -r e n _ <<<"$(pose)"
   echo "  abort: $(call /autonomy/abort std_srvs/srv/Trigger '{}')"
   wait_state ABORT 10 || return
-  [[ "$(nav_state)" == 18 ]] && ok "PX4 is in Land (nav_state 18)" || fail "PX4 nav_state $(nav_state), expected 18 (Land)"
-  wait_disarmed 180 && landed_near "$n" "$e" 3.0
+  [[ "$(nav_state)" == 5 ]] && ok "PX4 is in RTL (nav_state 5)" || fail "PX4 nav_state $(nav_state), expected 5 (RTL)"
+  wait_disarmed 240 && landed_near "$n0" "$e0" 3.0
   echo "  a second abort: $(call /autonomy/abort std_srvs/srv/Trigger '{}')"
 }
 
 # A destination $2 m west of wherever the drone is: open field, nothing in the way.
 west() { read -r e n _ <<<"$(pose)"; dest_n=$(calc "printf \"%.1f\", ($n)"); dest_e=$(calc "printf \"%.1f\", ($e)-($1)"); }
+
+# The camera "seeing" things that are not there, as on the 2026-12-04 and 2026-12-08 flights where an empty field
+# boxed the drone in and it turned in place for minutes. Each must still fly, or give up and come home: never spin.
+scenario_phantom_speckle() {
+  # Five times the usual bad matches and twice the range noise, the whole flight: sun, sky, grass.
+  relay speckle 0.10; relay noise 0.01
+  fly 5.0 5.0
+  wait_state COMPLETE 400 ABORT PILOT_OVERRIDE && landed_near 5 5 1.5
+}
+
+scenario_phantom_glare() {
+  # Two seconds of a false thing 1.5 m ahead in the middle of the view (sun glare), then clear again.
+  fly 24.0 5.0
+  wait_state NAVIGATING 200 ABORT PILOT_OVERRIDE || return
+  sim_sleep 3; relay ghost_m 1.5; sim_sleep 2; relay ghost_m 0.0
+  wait_state COMPLETE 500 ABORT PILOT_OVERRIDE && landed_near 24 5 1.5
+}
+
+scenario_phantom_wall() {
+  # A false wall 1.5 m ahead that turns with the camera: indistinguishable from a real one, so it cannot be flown
+  # past. The drone must give up within the stuck timeout and return home, not turn in place until the battery dies.
+  read -r e0 n0 _ <<<"$(pose)"
+  fly 24.0 5.0
+  wait_state NAVIGATING 200 ABORT PILOT_OVERRIDE || return
+  relay ghost_m 1.5
+  local t0; t0=$(sim_now)
+  wait_state ABORT 120 COMPLETE PILOT_OVERRIDE || return
+  ok "gave up after $(( $(sim_now) - t0 )) s"
+  [[ "$(nav_state)" == 5 ]] && ok "PX4 is in RTL (nav_state 5)" || fail "PX4 nav_state $(nav_state), expected 5 (RTL)"
+  relay ghost_m 0.0
+  wait_disarmed 240 && landed_near "$n0" "$e0" 3.0
+}
+
+scenario_launch_noise() {
+  # Four times the range noise during preflight and takeoff: the launch field must not end up on the map.
+  relay noise 0.02
+  fly 5.0 5.0
+  wait_state NAVIGATING 120 ABORT PILOT_OVERRIDE || return  # PLANNING lasts one tick: the first plan has run
+  relay noise 0.005
+  wait_state COMPLETE 400 ABORT PILOT_OVERRIDE && landed_near 5 5 1.5
+}
 
 scenario_hold() {
   west 30; fly "$dest_n" "$dest_e"
@@ -369,7 +414,8 @@ scenario_autonomy_crash() {
   echo "  restarting the autonomy container"; docker restart lidron_autonomy >/dev/null; sleep 30
 }
 
-all=(a_to_b avoid abort hold takeover bad_landing timeout battery popup slalom wide_wall qgc_start perception_crash autonomy_crash)
+all=(a_to_b avoid abort hold takeover bad_landing timeout battery popup slalom wide_wall qgc_start perception_crash autonomy_crash
+     phantom_speckle phantom_glare phantom_wall launch_noise)
 picked=("${@:-${all[@]}}")
 
 echo "drone: $drone. Waiting for PX4 and the autonomy..."
