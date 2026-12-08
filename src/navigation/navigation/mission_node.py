@@ -166,6 +166,7 @@ class MissionNode(Node):
             size_m=float(self.get_parameter("map.size_m").value),
             inflation_m=float(self.get_parameter("map.inflation_m").value),
             expiry_s=float(self.get_parameter("map.expiry_s").value),
+            min_points=int(self.get_parameter("map.min_points").value),
         )
         self.grid_origin = (0.0, 0.0)
         self.path: list[tuple[float, float]] = []
@@ -174,6 +175,7 @@ class MissionNode(Node):
         self.takeoff_point: tuple[float, float, float] | None = None
         self.landing_check_point: tuple[float, float, float] | None = None
         self.operator_hold = False
+        self.progress: tuple[tuple[float, float, float], float, float] | None = None  # (goal, best distance, when)
         self.state_started = self._now()
         self.mission_started: float | None = None
         self.flight_history: list[tuple[float, float]] = []
@@ -212,6 +214,7 @@ class MissionNode(Node):
             "sensor_timeout_s": 1.0,
             "hold_timeout_s": 8.0,
             "mission_timeout_s": 300.0,
+            "stuck_timeout_s": 45.0,
             "return_path_spacing_m": 3.0,
             "landing_confirmations": 8,
             "landing_check_timeout_s": 5.0,
@@ -221,6 +224,7 @@ class MissionNode(Node):
             "map.size_m": 30.0,
             "map.inflation_m": 1.0,
             "map.expiry_s": 2.0,
+            "map.min_points": 1,
             "map.sensor_translation_flu_m": [0.0, 0.0, 0.0],
             "map.sensor_pitch_down_deg": 0.0,
             "map.min_range_m": 0.2,
@@ -414,7 +418,10 @@ class MissionNode(Node):
         above_pad = pad_z - self.position[2]
         max_height = float(self.get_parameter("map.max_height_m").value)
         # Clamped: landed below the pad's height, the cutoff would pass the top of the band and raise.
-        min_height = min(max(float(self.get_parameter("map.min_height_m").value), -(above_pad + translation[2])), max_height)
+        # 0.5 m over the pad: stereo noise put half the launch field on the map while climbing, still there 8 s later
+        # when the first plan ran, so it began as an escape (2026-12-04, 2026-12-08). Exact sim depth never showed it.
+        min_height = min(max(float(self.get_parameter("map.min_height_m").value), -(above_pad + translation[2]) + 0.5),
+                         max_height)
         world, valid_count = depth_points_to_world(
             raw, self.position, self.yaw, min_height, max_height,
             translation,
@@ -718,9 +725,9 @@ class MissionNode(Node):
                 response.success = False
                 response.message = "no active mission"
             return response
-        self._command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+        self._command(VehicleCommand.VEHICLE_CMD_NAV_RETURN_TO_LAUNCH)
         self._transition(MissionState.ABORT, "operator requested abort")
-        response.success, response.message = True, "controlled landing requested"
+        response.success, response.message = True, "return to launch requested"
         return response
 
     def _health_ok(self) -> bool:
@@ -760,6 +767,12 @@ class MissionNode(Node):
             return
         if self.state == MissionState.IDLE:
             return
+        if self._stuck():
+            # The map kept boxing the drone in and it spun in place for 6 minutes (2026-12-08). PX4's RTL needs no map.
+            self.get_logger().error("no progress toward the goal: returning to launch")
+            self._command(VehicleCommand.VEHICLE_CMD_NAV_RETURN_TO_LAUNCH)
+            self._transition(MissionState.ABORT, "stuck: no progress toward the goal")
+            return
         if self.state == MissionState.NAVIGATING and self._leg_blocked():
             self._transition(MissionState.REPLANNING, "path blocked on the map")
             return
@@ -784,6 +797,21 @@ class MissionNode(Node):
         handler = handlers.get(self.state)
         if handler:
             handler()
+
+    def _stuck(self) -> bool:
+        """True after stuck_timeout_s without getting 1 m closer to the current goal while planning or flying it."""
+        if (
+            self.state not in {MissionState.PLANNING, MissionState.NAVIGATING, MissionState.REPLANNING, MissionState.HOLD}
+            or self.operator_hold or self.position is None or self.destination is None
+        ):
+            self.progress = None
+            return False
+        now, distance = self._now(), math.dist(self.position[:2], self.destination[:2])
+        progress = getattr(self, "progress", None)
+        if progress is None or progress[0] != self.destination or distance < progress[1] - 1.0:
+            self.progress = (self.destination, distance, now)
+            return False
+        return now - progress[2] > float(self.get_parameter("stuck_timeout_s").value)
 
     def _begin_timeout_return(self) -> None:
         assert self.takeoff_point is not None

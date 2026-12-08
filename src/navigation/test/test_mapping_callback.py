@@ -24,7 +24,7 @@ def mission_methods(**overrides):
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in {
         '_on_depth_points', '_refresh_grid', '_plan', '_planning_goal', '_tick', '_publish_status',
-        '_navigate', '_hold', '_held', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh', '_leg_blocked',
+        '_navigate', '_hold', '_held', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh', '_leg_blocked', '_stuck',
     }]
     module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *methods], type_ignores=[])
     scope = dict(json=json, np=np, math=__import__("math"), point_cloud2=SimpleNamespace(read_points_numpy=lambda msg, **kw: msg.points),
@@ -40,7 +40,7 @@ def mission_methods(**overrides):
                            grid=RollingGrid(inflation_m=0.0), grid_origin=(0, 0),
                            state=MissionState.IDLE, mission_started=None,
                            destination=(6, 0, -5), published=[], path_published=[],
-                           obstacle_detected=False,
+                           obstacle_detected=False, operator_hold=False,
                            align_detour=False, setpoints=[],
                            state_pub=SimpleNamespace(publish=lambda msg: None))
     node.status_pub = SimpleNamespace(
@@ -50,6 +50,7 @@ def mission_methods(**overrides):
     node._now = lambda: node.now
     node._setpoint = lambda *target: node.setpoints.append(target)
     parameters["mission_timeout_s"] = 300.0
+    parameters["stuck_timeout_s"] = 45.0
     node.returning_home = False
     node.return_started = None
     node.get_parameter = lambda name: SimpleNamespace(value=parameters[name])
@@ -68,7 +69,7 @@ def mission_methods(**overrides):
 
 
 def test_actual_callback_inserts_expected_obstacle_and_stamps_depth():
-    node = mission_methods()
+    node = mission_methods(takeoff_point=(0, 0, 0))  # flying 5 m over the pad, as preflight sets it
     node._on_depth_points(SimpleNamespace(points=[[3, 1, 0]]))
     cell = node.grid.to_cell((3, -1), node.grid_origin)
     assert cell in node.grid.occupied
