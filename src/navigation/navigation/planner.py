@@ -121,6 +121,11 @@ def find_escape_target(start: Point, origin: Point, grid: RollingGrid) -> Point 
     )
 
 
+def leg_clear(start: Point, target: Point, origin: Point, grid: RollingGrid) -> bool:
+    """True if the straight leg from start to target crosses no occupied cell, the start cell included."""
+    return _line_clear(grid.to_cell(start, origin), grid.to_cell(target, origin), grid.occupied)
+
+
 def _line_clear(a: Cell, b: Cell, occupied: set[Cell]) -> bool:
     # Supercover traversal: check every cell touched, including both sides
     # when a segment passes exactly through a grid corner.

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 330" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+  <style>
+    .bg { fill: #ffffff; }
+    .t { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .ground { stroke: #8c959f; }
+    .path { stroke: #0969da; fill: none; }
+    .pathfill { fill: #0969da; }
+    .rtl { stroke: #9a6700; fill: none; }
+    .rtlt { fill: #9a6700; }
+    .obj { fill: #d1d9e0; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .t { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .ground { stroke: #656c76; }
+      .path { stroke: #4493f8; }
+      .pathfill { fill: #4493f8; }
+      .rtl { stroke: #d29922; }
+      .rtlt { fill: #d29922; }
+      .obj { fill: #3d444d; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="pathfill"/>
+    </marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="rtlt"/>
+    </marker>
+    <marker id="m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" class="muted"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="820" height="330"/>
+
+  <!-- ground and objects -->
+  <line class="ground" x1="20" y1="270" x2="800" y2="270" stroke-width="2"/>
+  <rect class="obj" x="380" y="215" width="40" height="55" rx="3"/>
+  <text class="muted" x="400" y="292" text-anchor="middle">obstacle</text>
+
+  <!-- pad and goal -->
+  <rect class="t" x="190" y="266" width="50" height="6"/>
+  <text class="t" x="215" y="292" text-anchor="middle" font-weight="600">Takeoff pad</text>
+  <circle class="pathfill" cx="690" cy="269" r="6"/>
+  <text class="t" x="690" y="292" text-anchor="middle" font-weight="600">Last waypoint</text>
+
+  <!-- autonomy flight -->
+  <path class="path" stroke-width="3" d="M215,262 L215,150 L690,150 L690,258" marker-end="url(#a)"/>
+  <text class="t" x="244" y="140">1. Climb to cruise height</text>
+  <text class="t" x="450" y="176" text-anchor="middle">2. Fly there, around what the camera sees</text>
+  <text class="t" x="678" y="200" text-anchor="end">3. Check the ground</text>
+  <text class="t" x="678" y="218" text-anchor="end">(Huntsman), then land</text>
+
+  <!-- cruise height dimension -->
+  <line class="ground" x1="160" y1="150" x2="160" y2="270" stroke-width="1.5" marker-start="url(#m)" marker-end="url(#m)"/>
+  <text class="t" x="150" y="196" text-anchor="end" font-weight="600">Cruise height</text>
+  <text class="muted" x="150" y="214" text-anchor="end">Takeoff altitude</text>
+  <text class="muted" x="150" y="230" text-anchor="end">in QGC, 2 to 15 m</text>
+
+  <!-- RTL -->
+  <path class="rtl" stroke-width="2.5" stroke-dasharray="7 5" d="M520,150 L520,60 L230,60 L230,258" marker-end="url(#r)"/>
+  <text class="rtlt" x="375" y="48" text-anchor="middle" font-weight="600">RTL in QGC: PX4 takes over and flies home at RTL_RETURN_ALT</text>
+</svg>

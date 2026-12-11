@@ -5,11 +5,12 @@ import json
 import math
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from px4_msgs.msg import BatteryStatus, FailsafeFlags, SensorGps, VehicleLocalPosition, VehicleStatus
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Image, PointCloud2
-from std_msgs.msg import String
+from sensor_msgs.msg import PointCloud2
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from interfaces.srv import StartPreflight
 
@@ -33,7 +34,7 @@ class DiagnosticsNode(Node):
         self.failsafe_flags: FailsafeFlags | None = None
         self.gps: SensorGps | None = None
         self.health = {
-            "oakd_depth_image": TopicHealth(),
+            "perception_obstacle": TopicHealth(),
             "oakd_depth_points": TopicHealth(),
             "lidar_points": TopicHealth(),
             "gps": TopicHealth(),
@@ -42,37 +43,39 @@ class DiagnosticsNode(Node):
             "battery": TopicHealth(),
             "failsafe_flags": TopicHealth(),
         }
-        px4_qos = QoSProfile(
+        newest_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             durability=DurabilityPolicy.VOLATILE,
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
         )
-        self.create_subscription(Image, "/oakd/depth/image", self._callback("oakd_depth_image"), 10)
+        # Best effort, newest only: this node just checks frames arrive. Perception's flag comes once per depth image,
+        # so it shows the camera and perception both work; taking the 2 MB image itself cost the Pi 15% of a core.
+        self.create_subscription(Bool, "/perception/obstacle_detected", self._callback("perception_obstacle"), newest_qos)
         self.create_subscription(
-            PointCloud2, "/oakd/depth/points", self._callback("oakd_depth_points"), 10
+            PointCloud2, "/oakd/depth/points", self._callback("oakd_depth_points"), newest_qos
         )
         self.create_subscription(
-            PointCloud2, str(self.get_parameter("lidar_topic").value), self._callback("lidar_points"), 10
+            PointCloud2, str(self.get_parameter("lidar_topic").value), self._callback("lidar_points"), newest_qos
         )
         # PX4 publishes GPS on hardware and in SITL, so no separate /gps driver is needed.
         self.create_subscription(
-            SensorGps, "/fmu/out/vehicle_gps_position", self._on_gps, px4_qos
+            SensorGps, "/fmu/out/vehicle_gps_position", self._on_gps, newest_qos
         )
         self.create_subscription(
             VehicleLocalPosition,
             "/fmu/out/vehicle_local_position",
             self._callback("px4_position"),
-            px4_qos,
+            newest_qos,
         )
         self.create_subscription(
-            VehicleStatus, "/fmu/out/vehicle_status", self._on_status, px4_qos
+            VehicleStatus, "/fmu/out/vehicle_status", self._on_status, newest_qos
         )
         self.create_subscription(
-            BatteryStatus, "/fmu/out/battery_status", self._on_battery, px4_qos
+            BatteryStatus, "/fmu/out/battery_status", self._on_battery, newest_qos
         )
         self.create_subscription(
-            FailsafeFlags, "/fmu/out/failsafe_flags", self._on_failsafe_flags, px4_qos
+            FailsafeFlags, "/fmu/out/failsafe_flags", self._on_failsafe_flags, newest_qos
         )
         self.preflight_result_pub = self.create_publisher(String, "/autonomy/preflight_result", 10)
         self.create_service(Trigger, "/autonomy/preflight_check", self._check)
@@ -126,7 +129,7 @@ class DiagnosticsNode(Node):
         ]
         missing_frames = [
             name
-            for name in ("oakd_depth_image", "oakd_depth_points", "lidar_points")
+            for name in ("oakd_depth_points", "lidar_points")
             if self.health[name].received_s is not None and not self.health[name].frame_id
         ]
         details = []
@@ -190,6 +193,8 @@ def main(args=None) -> None:
     node = DiagnosticsNode()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass  # Ctrl-C or docker stop: ROS has already shut down, so exit quietly.
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

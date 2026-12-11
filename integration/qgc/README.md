@@ -1,6 +1,6 @@
 # QGroundControl autonomy actions
 
-Load [LiDRON-Actions.json](LiDRON-Actions.json) in stock QGroundControl 5.1.5. Follow the [operator guide](../../docs/qgc-operator-guide.md) or its [one-page PDF](../../docs/qgc-operator-guide.pdf).
+Load [LiDRON-Actions.json](LiDRON-Actions.json) in stock QGroundControl 5.1.5. Follow the [operator guide](../../docs/qgc-operator-guide.md).
 
 ## Command contract
 

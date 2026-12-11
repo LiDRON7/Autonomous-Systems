@@ -9,9 +9,6 @@ from .ground_segmentation import ransac_ground_inliers
 # Returns below the ground plane it takes to call an edge (one or two can be reflections off wet ground).
 EDGE_MIN_POINTS = 5
 
-# Returns below the ground plane it takes to call an edge (one or two can be reflections off wet ground).
-EDGE_MIN_POINTS = 5
-
 
 @dataclass(frozen=True)
 class LandingLimits:

@@ -14,7 +14,7 @@ def mission():
     cls = next(n for n in ast.parse(source.read_text()).body
                if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
     names = {'_transition', '_cruise_z', '_flight_z', '_preflight', '_takeoff', '_navigate', '_approach',
-             '_landing_check', '_invalidate_start_authorization'}
+             '_landing_check', '_invalidate_start_authorization', '_hold', '_held'}
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in names]
     scope = dict(math=math, MissionState=MissionState, can_transition=can_transition,
                  VehicleCommand=SimpleNamespace(VEHICLE_CMD_DO_SET_MODE=176,
@@ -24,7 +24,7 @@ def mission():
                       landing_confirmations=8, landing_check_timeout_s=5)
     node = SimpleNamespace(align_detour=False, escaping_buffer=False, state=MissionState.IDLE, position=(0., 0., 0.),
                            takeoff_point=None, landing_check_point=None,
-                           flight_history=[], use_cruise_altitude=False,
+                           flight_history=[], use_cruise_altitude=False, cruise_override=None,
                            yaw=0., offboard_warmup=0, landing_confirmations=0,
                            state_started=10., now=10., targets=[], commands=[], aborts=[])
     node.status_messages = []
@@ -172,3 +172,39 @@ def test_destination_down_never_flies_below_cruise(down, flown):
     node._approach()
     assert node.targets[-1][:3] == (8., 0., flown)
     assert node.state == MissionState.LANDING_CHECK
+
+
+def test_hold_does_not_follow_a_sinking_drone_down():
+    # 2026-12-04 flight: every hold took the drone's height of the moment, so it settled 2 m lower in 6 s.
+    node, _ = mission()
+    node.takeoff_point = (0., 0., 0.)
+    node.destination = (10., 0., -5.)
+    node.state = MissionState.HOLD
+    for z in (-4.6, -4.0, -3.2):
+        node.position = (0., 0., z)
+        node.hold_point = node.position
+        node._hold()
+    assert [target[2] for target in node.targets] == [-5.] * 3
+    node.position = node.hold_point = (0., 0., -7.)  # Above flight height it holds where it is.
+    node._hold()
+    assert node.targets[-1][2] == -7.
+
+
+def test_setpoint_turns_the_drone_15_degrees_ahead_at_most():
+    # A whole new heading at once had PX4 yaw at 200 deg/s with the motors pinned at 0 and 100% (2026-12-04).
+    source = Path(__file__).parents[1] / 'navigation/mission_node.py'
+    cls = next(n for n in ast.parse(source.read_text()).body
+               if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
+    method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == '_setpoint')
+    scope = dict(math=math, MissionState=MissionState, TrajectorySetpoint=SimpleNamespace)
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), scope)
+    sent = []
+    node = SimpleNamespace(state=MissionState.NAVIGATING, yaw=math.radians(170),
+                           setpoint_pub=SimpleNamespace(publish=sent.append),
+                           get_clock=lambda: SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=0)))
+    setpoint = MethodType(scope['_setpoint'], node)
+    setpoint(1., 2., -5., math.radians(-60))  # 130 deg the short way round, through 180.
+    setpoint(1., 2., -5., math.radians(175))
+    assert math.degrees(sent[0].yaw) == pytest.approx(185)
+    assert math.degrees(sent[1].yaw) == pytest.approx(175)
+    assert sent[0].position == [1., 2., -5.]

@@ -20,6 +20,7 @@ class VehicleStatus(SimpleNamespace):
 
 class VehicleCommand(SimpleNamespace):
     VEHICLE_CMD_NAV_LAND = 21
+    VEHICLE_CMD_NAV_RETURN_TO_LAUNCH = 20
     VEHICLE_CMD_DO_SET_MODE = 176
     VEHICLE_CMD_COMPONENT_ARM_DISARM = 400
 
@@ -76,6 +77,7 @@ def node(monkeypatch):
     modules = {
         "rclpy": {},
         "rclpy.node": {"Node": FakeNode},
+        "rclpy.executors": {"ExternalShutdownException": Exception},
         "rclpy.qos": {
             "QoSProfile": SimpleNamespace,
             "ReliabilityPolicy": SimpleNamespace(BEST_EFFORT=1, RELIABLE=2),
@@ -313,6 +315,7 @@ def test_normal_hold_recovers_and_landing_completes(node):
 
 @pytest.mark.parametrize("reason", ["timeout", "service", "rejected_ack"])
 def test_normal_abort_still_sends_land(node, reason):
+    """Automatic aborts land where they are; the operator's Abort returns home."""
     if reason == "timeout":
         node.now += 301.0
         node._tick()
@@ -323,7 +326,9 @@ def test_normal_abort_still_sends_land(node, reason):
         node._on_command_ack(VehicleCommandAck(command=VehicleCommand.VEHICLE_CMD_DO_SET_MODE,
                                                result=2, from_external=False, target_system=1, target_component=1,))
     assert node.state == MissionState.ABORT
-    assert node.command_pub.messages[-1].command == VehicleCommand.VEHICLE_CMD_NAV_LAND
+    expected = (VehicleCommand.VEHICLE_CMD_NAV_RETURN_TO_LAUNCH if reason == "service"
+                else VehicleCommand.VEHICLE_CMD_NAV_LAND)
+    assert node.command_pub.messages[-1].command == expected
 
 @pytest.mark.parametrize("start_state", [MissionState.PLANNING, MissionState.NAVIGATING, MissionState.REPLANNING, MissionState.APPROACH,])
 def test_first_navigation_timeout_starts_return_without_landing(node, start_state):
@@ -446,3 +451,32 @@ def test_timeout_return_routes_around_blocked_waypoint(node):
     assert node.destination == (3.0, 0.0, -5.0)
     assert node.path
     assert all(node.grid.to_cell(point, node.grid_origin) != blocked for point in node.path)
+
+def test_no_progress_returns_to_launch(node):
+    # 2026-12-08: the map boxed the drone in and it hopped and spun near home for 6 minutes.
+    node.state = MissionState.HOLD
+
+    def tick_at(now, position=(0.0, 0.0, -5.0)):
+        node.now, node.position = now, position
+        node.stamps = {key: now for key in node.stamps}
+        status(node, VehicleStatus.NAVIGATION_STATE_OFFBOARD)
+        node._tick()
+
+    tick_at(11.0)
+    tick_at(40.0, (0.9, 0.0, -5.0))  # under 1 m closer: not progress
+    assert node.state != MissionState.ABORT
+    tick_at(50.0, (1.5, 0.0, -5.0))  # 1.5 m closer: the 45 s start again
+    tick_at(94.0, (1.5, 0.0, -5.0))
+    assert node.state != MissionState.ABORT
+    tick_at(96.0, (1.5, 0.0, -5.0))
+    assert node.state == MissionState.ABORT
+    assert node.command_pub.messages[-1].command == VehicleCommand.VEHICLE_CMD_NAV_RETURN_TO_LAUNCH
+
+
+def test_operator_pause_is_not_stuck(node):
+    node.state, node.operator_hold = MissionState.HOLD, True
+    for now in (11.0, 100.0, 200.0):
+        node.now = now
+        node.stamps = {key: now for key in node.stamps}
+        node._tick()
+    assert node.state == MissionState.HOLD

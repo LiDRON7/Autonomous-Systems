@@ -7,6 +7,7 @@ import uuid
 from itertools import chain
 
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import OccupancyGrid, Path
 from px4_msgs.msg import (
@@ -31,7 +32,7 @@ from .geo import gps_to_ned
 from .grid import RollingGrid
 from .mapping import depth_points_to_world
 from .planner import (
-    astar, escape_leg_clear, find_escape_target, landing_search_offset, simplify,
+    astar, escape_leg_clear, find_escape_target, landing_search_offset, leg_clear, simplify,
 )
 from .state import MissionState, can_transition, data_is_fresh
 
@@ -100,8 +101,9 @@ class MissionNode(Node):
         self.create_subscription(
             VehicleCommandAck, "/fmu/out/vehicle_command_ack", self._on_command_ack, px4_qos
         )
+        # Queue of 1: after a slow tick the map takes the newest frame, not ten old ones.
         self.create_subscription(
-            PointCloud2, "/oakd/depth/points", self._on_depth_points, 10
+            PointCloud2, "/oakd/depth/points", self._on_depth_points, 1
         )
         self.create_subscription(
             Bool, "/perception/obstacle_detected", self._on_obstacle, 10
@@ -142,6 +144,7 @@ class MissionNode(Node):
 
         self.offboard_seen = False
         self.use_cruise_altitude = False
+        self.cruise_override: float | None = None
 
         self.stamps: dict[str, float | None] = {
             "position": None,
@@ -163,6 +166,7 @@ class MissionNode(Node):
             size_m=float(self.get_parameter("map.size_m").value),
             inflation_m=float(self.get_parameter("map.inflation_m").value),
             expiry_s=float(self.get_parameter("map.expiry_s").value),
+            min_points=int(self.get_parameter("map.min_points").value),
         )
         self.grid_origin = (0.0, 0.0)
         self.path: list[tuple[float, float]] = []
@@ -171,6 +175,7 @@ class MissionNode(Node):
         self.takeoff_point: tuple[float, float, float] | None = None
         self.landing_check_point: tuple[float, float, float] | None = None
         self.operator_hold = False
+        self.progress: tuple[tuple[float, float, float], float, float] | None = None  # (goal, best distance, when)
         self.state_started = self._now()
         self.mission_started: float | None = None
         self.flight_history: list[tuple[float, float]] = []
@@ -209,6 +214,7 @@ class MissionNode(Node):
             "sensor_timeout_s": 1.0,
             "hold_timeout_s": 8.0,
             "mission_timeout_s": 300.0,
+            "stuck_timeout_s": 45.0,
             "return_path_spacing_m": 3.0,
             "landing_confirmations": 8,
             "landing_check_timeout_s": 5.0,
@@ -218,6 +224,7 @@ class MissionNode(Node):
             "map.size_m": 30.0,
             "map.inflation_m": 1.0,
             "map.expiry_s": 2.0,
+            "map.min_points": 1,
             "map.sensor_translation_flu_m": [0.0, 0.0, 0.0],
             "map.sensor_pitch_down_deg": 0.0,
             "map.min_range_m": 0.2,
@@ -260,7 +267,7 @@ class MissionNode(Node):
             return
         if not can_transition(self.state, state):
             raise RuntimeError(f"invalid mission transition: {self.state.value} -> {state.value}")
-        self.get_logger().info(f"Mission {self.state.value} -> {state.value}")
+        self.get_logger().info(f"Mission {self.state.value} -> {state.value}" + (f": {reason}" if reason else ""))
         self._invalidate_start_authorization()
         self.state = state
         self.state_started = self._now()
@@ -411,7 +418,10 @@ class MissionNode(Node):
         above_pad = pad_z - self.position[2]
         max_height = float(self.get_parameter("map.max_height_m").value)
         # Clamped: landed below the pad's height, the cutoff would pass the top of the band and raise.
-        min_height = min(max(float(self.get_parameter("map.min_height_m").value), -(above_pad + translation[2])), max_height)
+        # 0.5 m over the pad: stereo noise put half the launch field on the map while climbing, still there 8 s later
+        # when the first plan ran, so it began as an escape (2026-12-04, 2026-12-08). Exact sim depth never showed it.
+        min_height = min(max(float(self.get_parameter("map.min_height_m").value), -(above_pad + translation[2]) + 0.5),
+                         max_height)
         world, valid_count = depth_points_to_world(
             raw, self.position, self.yaw, min_height, max_height,
             translation,
@@ -446,6 +456,7 @@ class MissionNode(Node):
             return response
         self._invalidate_start_authorization()
         self.use_cruise_altitude = False
+        self.cruise_override = None
         self.destination = request.north, request.east, request.down
         self.original_destination = self.destination
         response.accepted = True
@@ -456,6 +467,12 @@ class MissionNode(Node):
         if self.reference is None:
             response.accepted = False
             response.message = "PX4 global home reference is unavailable"
+            return response
+        height = request.cruise_altitude_m
+        # Above the 1.5 m map band and prop wash, below where the depth camera stops seeing the ground.
+        if height and not 2.0 <= height <= 15.0:
+            response.accepted = False
+            response.message = f"cruise height {height:g} m is outside 2 to 15 m"
             return response
         local = gps_to_ned(
             request.latitude, request.longitude,
@@ -468,6 +485,7 @@ class MissionNode(Node):
         response = self._set_local(local_request, response)
         if response.accepted:
             self.use_cruise_altitude = request.use_cruise_altitude
+            self.cruise_override = height or None
         return response
 
     def _on_preflight_result(self, msg: String) -> None:
@@ -707,9 +725,9 @@ class MissionNode(Node):
                 response.success = False
                 response.message = "no active mission"
             return response
-        self._command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+        self._command(VehicleCommand.VEHICLE_CMD_NAV_RETURN_TO_LAUNCH)
         self._transition(MissionState.ABORT, "operator requested abort")
-        response.success, response.message = True, "controlled landing requested"
+        response.success, response.message = True, "return to launch requested"
         return response
 
     def _health_ok(self) -> bool:
@@ -749,6 +767,15 @@ class MissionNode(Node):
             return
         if self.state == MissionState.IDLE:
             return
+        if self._stuck():
+            # The map kept boxing the drone in and it spun in place for 6 minutes (2026-12-08). PX4's RTL needs no map.
+            self.get_logger().error("no progress toward the goal: returning to launch")
+            self._command(VehicleCommand.VEHICLE_CMD_NAV_RETURN_TO_LAUNCH)
+            self._transition(MissionState.ABORT, "stuck: no progress toward the goal")
+            return
+        if self.state == MissionState.NAVIGATING and self._leg_blocked():
+            self._transition(MissionState.REPLANNING, "path blocked on the map")
+            return
         if self.state in ACTIVE_STATES and not self._health_ok():
             if self.state != MissionState.PREFLIGHT:
                 self._transition(MissionState.HOLD, "required sensor data stale")
@@ -770,6 +797,21 @@ class MissionNode(Node):
         handler = handlers.get(self.state)
         if handler:
             handler()
+
+    def _stuck(self) -> bool:
+        """True after stuck_timeout_s without getting 1 m closer to the current goal while planning or flying it."""
+        if (
+            self.state not in {MissionState.PLANNING, MissionState.NAVIGATING, MissionState.REPLANNING, MissionState.HOLD}
+            or self.operator_hold or self.position is None or self.destination is None
+        ):
+            self.progress = None
+            return False
+        now, distance = self._now(), math.dist(self.position[:2], self.destination[:2])
+        progress = getattr(self, "progress", None)
+        if progress is None or progress[0] != self.destination or distance < progress[1] - 1.0:
+            self.progress = (self.destination, distance, now)
+            return False
+        return now - progress[2] > float(self.get_parameter("stuck_timeout_s").value)
 
     def _begin_timeout_return(self) -> None:
         assert self.takeoff_point is not None
@@ -796,7 +838,7 @@ class MissionNode(Node):
     def _cruise_z(self) -> float:
         # Height above where the drone stood at preflight, not above PX4's origin, which drifts on the pad.
         ground = self.takeoff_point[2] if self.takeoff_point else 0.0
-        return ground - abs(float(self.get_parameter("cruise_altitude_m").value))
+        return ground - abs(float(self.cruise_override or self.get_parameter("cruise_altitude_m").value))
 
     def _flight_z(self) -> float:
         # Never below cruise height: a destination's "down" only counts when it is higher (NED, up is negative).
@@ -827,6 +869,13 @@ class MissionNode(Node):
         self._setpoint(self.takeoff_point[0], self.takeoff_point[1], cruise_z, self.yaw)
         if abs(self.position[2] - cruise_z) <= 0.5:
             self._transition(MissionState.PLANNING)
+
+    def _leg_blocked(self) -> bool:
+        # The map can learn about an obstacle after the path was planned, like the far end of a wall that was
+        # outside the camera's view (#95). Without this the drone kept flying the old leg into it.
+        if self.escaping_buffer or self.path_index >= len(self.path):
+            return False
+        return not leg_clear(self.position[:2], self.path[self.path_index], self.grid_origin, self.grid)
 
     def _planning_goal(self) -> tuple[float, float]:
         assert self.position and self.destination
@@ -887,6 +936,11 @@ class MissionNode(Node):
             self.detour_aligned_since = None
         elif self.detour_aligned_since is None:
             self.detour_aligned_since = self._now()
+        elif self.obstacle_detected and self._now() - self.detour_aligned_since > 3.0:
+            # Facing the detour and still blocked after 3 s: plan again with what the camera sees from here.
+            # It used to wait for a clear reading that never came, until the mission timed out (#95).
+            self._transition(MissionState.REPLANNING, "detour still blocked")
+            return False
         elif (
             self.stamps["obstacle"] is not None
             and self.stamps["obstacle"] > self.detour_aligned_since
@@ -895,7 +949,7 @@ class MissionNode(Node):
         ):
             self.align_detour = False
             return True
-        self._setpoint(*self.hold_point, yaw)
+        self._setpoint(*self._held(), yaw)
         return False
 
     def _obstacle_reading_fresh(self) -> bool:
@@ -932,7 +986,7 @@ class MissionNode(Node):
         tolerance = float(self.get_parameter("arrival_tolerance_m").value)
         if self.escaping_buffer:
             assert self.hold_point is not None
-            target_z = self.hold_point[2]
+            target_z = self._held()[2]
             tolerance = min(tolerance, self.grid.resolution / 4.0)
             obstacles = chain(self.escape_observations, self.grid.observations)
             if not escape_leg_clear(self.position[:2], (north, east), obstacles, self.grid):
@@ -941,6 +995,14 @@ class MissionNode(Node):
                 self._transition(MissionState.HOLD, "unsafe escape path")
                 return
         yaw = math.atan2(east - self.position[1], north - self.position[0])
+        if (
+            not self.align_detour and math.dist(self.position[:2], (north, east)) > tolerance
+            and abs(math.remainder(yaw - self.yaw, math.tau)) > math.radians(45)
+        ):
+            # Sharp turn: stop and face the new leg first. Turning while flying took seconds at PX4's yaw rate, metres
+            # flown in a direction the camera had not seen; after a popup escape that ran it into the wall's far end.
+            self.align_detour = True
+            self.hold_point = self.position
         if self.align_detour and not self._detour_ready(yaw):
             return
         if self.escaping_buffer and not self._obstacle_reading_fresh():
@@ -1008,7 +1070,11 @@ class MissionNode(Node):
 
     def _recover_from_hold(self) -> None:
         self._hold()
-        if not self.operator_hold and self._health_ok() and not self.obstacle_detected:
+        # Try again every 5 s even with something in view: stopped facing a wall, the reading never cleared and the
+        # drone held until the mission timed out, though stepping back and planning again would have worked.
+        if not self.operator_hold and self._health_ok() and (
+            not self.obstacle_detected or self._now() - self.state_started > 5.0
+        ):
             self._transition(MissionState.REPLANNING)
 
     def _wait_for_landing(self) -> None:
@@ -1017,8 +1083,16 @@ class MissionNode(Node):
         if status is not None and status.arming_state == VehicleStatus.ARMING_STATE_DISARMED:
             self._transition(MissionState.COMPLETE, "mission complete")
 
-    def _hold(self) -> None:
+    def _held(self) -> tuple[float, float, float] | None:
         target = self.hold_point or self.position
+        if target and self.destination and self.state not in {MissionState.PREFLIGHT, MissionState.TAKEOFF}:
+            # Never below flight height: each hold caught the drone a little lower as it sank and kept it there,
+            # 2 m lower after 6 s of holds on the 2026-12-04 flight.
+            return target[0], target[1], min(target[2], self._flight_z())
+        return target
+
+    def _hold(self) -> None:
+        target = self._held()
         if target:
             self._setpoint(*target, self.yaw)
 
@@ -1042,6 +1116,10 @@ class MissionNode(Node):
     def _setpoint(self, north: float, east: float, down: float, yaw: float) -> None:
         if self.state == MissionState.PILOT_OVERRIDE:
             return
+        # Lead the drone's heading by 15 deg at most, so PX4 turns it at about 40 deg/s. Sent a whole new heading at
+        # once, PX4 yawed at its 200 deg/s limit with the motors pinned at 0 and 100% and the drone sank (2026-12-04).
+        lead = math.radians(15.0)
+        yaw = self.yaw + max(-lead, min(lead, math.remainder(yaw - self.yaw, math.tau)))
         msg = TrajectorySetpoint()
         msg.position = [float(north), float(east), float(down)]
         msg.yaw = float(yaw)
@@ -1099,6 +1177,8 @@ def main(args=None) -> None:
     node = MissionNode()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass  # Ctrl-C or docker stop: ROS has already shut down, so exit quietly.
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

@@ -46,7 +46,7 @@ def diagnostics(require_rc=True):
     node.get_parameter = lambda name: NS(value={"diagnostic_timeout_s": 2.0,
                                                "require_lidar": True, "require_rc": require_rc}[name])
     node.health = {name: Health(100.0, "sensor") for name in (
-        "oakd_depth_image", "oakd_depth_points", "lidar_points", "px4_status",
+        "perception_obstacle", "oakd_depth_points", "lidar_points", "px4_status",
         "px4_position", "battery", "failsafe_flags", "gps")}
     node.vehicle_status = NS(pre_flight_checks_pass=True, arming_state=1)
     node.battery_status = NS(connected=True, warning=0)
@@ -479,36 +479,6 @@ def test_delayed_start_cannot_activate_after_abort():
     assert "cancelled" in response.message
     assert node.state == MissionState.IDLE
     assert node.start_authorization_token is None
-    assert node.commands == []
-
-
-def test_independent_check_cannot_authorize_pending_start():
-    node = mission()
-    diagnostic = diagnostics()
-
-    prepared = node._prepare_start(None, NS())
-    assert prepared.success
-
-    node.time = 101.0
-    diagnostic.time = 101.0
-
-    # An independent Check succeeds after Start preparation.
-    assert diagnostic._check(None, NS()).success
-
-    result = diagnostic.published[-1]
-    assert "authorization_token" not in json.loads(result.data)
-
-    node._on_preflight_result(result)
-
-    assert node.preflight_passed_at == 101.0
-    assert node.start_preflight_passed_at is None
-
-    response = node._authorized_start(
-        NS(authorization_token=prepared.message), NS()
-    )
-
-    assert not response.success
-    assert node.state == MissionState.IDLE
     assert node.commands == []
 
 

@@ -12,7 +12,7 @@ Parameters, tests and troubleshooting. Topics and services are in [topics.md](to
 
 The container picks the first file from `AUTONOMY_CONFIG` (`simulation` or `hardware`) and the second from `DRONE` (`widow` or `huntsman`). Restart it after changing parameters: `docker restart lidron_autonomy`.
 
-The LiDAR cloud is first turned into the landing frame (x forward, y right, z down) with `lidar_mount_rpy_deg`: how the LiDAR's own frame sits on the drone, as roll, pitch, yaw in degrees. `[180, 0, 0]` is a LiDAR hanging upside down; `[90, 135, 0]` is Huntsman's Puck LITE on its side. The camera has `map.sensor_translation_flu_m` (lens from the centre of mass) and `map.sensor_pitch_down_deg` (its downward tilt). `map.min_range_m` drops depth points closer than that, so the drone's own prop guards in the picture are not mapped as obstacles (Huntsman 0.6, Widow 0.4).
+The LiDAR cloud is first turned into the landing frame (x forward, y right, z down) with `lidar_mount_rpy_deg`: how the LiDAR's own frame sits on the drone, as roll, pitch, yaw in degrees. `[180, 0, 0]` is a LiDAR hanging upside down; `[90, 135, 0]` is Huntsman's Puck LITE on its side. The camera has `map.sensor_translation_flu_m` (lens from the centre of mass) and `map.sensor_pitch_down_deg` (its downward tilt). `map.min_range_m` drops depth points closer than that, so the drone's own prop guards in the picture are not mapped as obstacles (Huntsman 0.6, Widow 1.0).
 
 LiDAR filters, all in meters and in the landing frame:
 
@@ -21,8 +21,8 @@ LiDAR filters, all in meters and in the landing frame:
 | `roi.x_min`, `roi.x_max`, `roi.y_min`, `roi.y_max` | `±10.0` | Keep only points inside this box. It must contain the landing footprint and clearance area. |
 | `roi.z_enabled`, `roi.z_min`, `roi.z_max` | `false`, `±10.0` | Z crop. Off until the sensor orientation and flight height are checked. |
 | `filters.voxel_size_m` | `0.03` | Downsampling |
-| `ransac.dist_threshold` | `0.2` | Max distance from the ground plane for an inlier. Separate from the roughness limit. |
-| `ransac.num_iterations` | `100` | Plane candidates (fixed seed, so results repeat) |
+| `ransac.dist_threshold` | `0.01` | Max distance from the ground plane for an inlier. Separate from the roughness limit. |
+| `ransac.num_iterations` | `500` | Plane candidates (fixed seed, so results repeat) |
 
 `landing.min_points` is also the minimum RANSAC inlier count. A small footprint returns `insufficient_ground_points`; no plane returns `ground_plane_not_found`. To see the segmentation in RViz, add PointCloud2 displays for `/landing/ground_points` and `/landing/non_ground_points` with the LiDAR frame as Fixed Frame.
 
@@ -38,7 +38,11 @@ docker exec lidron_autonomy bash -c "
 "
 ```
 
-The navigation tests also run without ROS, with only numpy and pytest: `cd src/navigation && python -m pytest test`.
+Without ROS, the tests that don't need it run with numpy, scipy and pytest (the ROS ones are skipped):
+
+```bash
+PYTHONPATH=src/navigation:src/perception uv run --with pytest --with numpy --with scipy --with pyyaml python -m pytest src
+```
 
 ## Troubleshooting
 

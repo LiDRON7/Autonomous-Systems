@@ -14,7 +14,7 @@ import numpy as np
 
 from navigation.grid import RollingGrid
 from navigation.mapping import depth_points_to_world
-from navigation.planner import astar, escape_leg_clear, find_escape_target, simplify
+from navigation.planner import astar, escape_leg_clear, find_escape_target, leg_clear, simplify
 from navigation.state import MissionState, data_is_fresh
 
 
@@ -24,13 +24,13 @@ def mission_methods(**overrides):
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'MissionNode')
     methods = [n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name in {
         '_on_depth_points', '_refresh_grid', '_plan', '_planning_goal', '_tick', '_publish_status',
-        '_navigate', '_hold', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh',
+        '_navigate', '_hold', '_held', '_on_obstacle', '_detour_ready', '_obstacle_reading_fresh', '_leg_blocked', '_stuck',
     }]
     module = ast.Module(body=[ast.ImportFrom(module='__future__', names=[ast.alias(name='annotations')], level=0), *methods], type_ignores=[])
     scope = dict(json=json, np=np, math=__import__("math"), point_cloud2=SimpleNamespace(read_points_numpy=lambda msg, **kw: msg.points),
                  depth_points_to_world=depth_points_to_world, astar=astar, simplify=simplify,
                  chain=chain, escape_leg_clear=escape_leg_clear,
-                 find_escape_target=find_escape_target, data_is_fresh=data_is_fresh,
+                 find_escape_target=find_escape_target, data_is_fresh=data_is_fresh, leg_clear=leg_clear,
                  MissionState=MissionState, ACTIVE_STATES=set(), String=lambda **kw: kw, MAX_CLOUD_POINTS=5000)
     exec(compile(ast.fix_missing_locations(module), str(source), 'exec'), scope)
     parameters = {'map.min_height_m': -1.5, 'map.max_height_m': 1.5, 'map.min_range_m': 0.2,
@@ -40,7 +40,7 @@ def mission_methods(**overrides):
                            grid=RollingGrid(inflation_m=0.0), grid_origin=(0, 0),
                            state=MissionState.IDLE, mission_started=None,
                            destination=(6, 0, -5), published=[], path_published=[],
-                           obstacle_detected=False,
+                           obstacle_detected=False, operator_hold=False,
                            align_detour=False, setpoints=[],
                            state_pub=SimpleNamespace(publish=lambda msg: None))
     node.status_pub = SimpleNamespace(
@@ -50,6 +50,7 @@ def mission_methods(**overrides):
     node._now = lambda: node.now
     node._setpoint = lambda *target: node.setpoints.append(target)
     parameters["mission_timeout_s"] = 300.0
+    parameters["stuck_timeout_s"] = 45.0
     node.returning_home = False
     node.return_started = None
     node.get_parameter = lambda name: SimpleNamespace(value=parameters[name])
@@ -68,7 +69,7 @@ def mission_methods(**overrides):
 
 
 def test_actual_callback_inserts_expected_obstacle_and_stamps_depth():
-    node = mission_methods()
+    node = mission_methods(takeoff_point=(0, 0, 0))  # flying 5 m over the pad, as preflight sets it
     node._on_depth_points(SimpleNamespace(points=[[3, 1, 0]]))
     cell = node.grid.to_cell((3, -1), node.grid_origin)
     assert cell in node.grid.occupied
@@ -229,3 +230,51 @@ def test_new_obstacle_blocks_escape_after_planning():
     node._navigate()
     assert node.state == MissionState.HOLD
     assert node.setpoints[-1][:3] == node.position
+
+
+def test_obstacle_mapped_on_the_leg_after_planning_replans():
+    # #95: the far end of a wall only reached the map after the detour was planned, and the drone flew into it.
+    node = mission_methods(grid=RollingGrid(size_m=20.0, inflation_m=0.5), destination=(8.0, 0.0, -5.0),
+                           state=MissionState.PLANNING, stamps={"obstacle": None, "depth": 10.0})
+    node.grid_origin = node.grid.origin_around(node.position[:2])
+    node._plan()
+    assert node.state == MissionState.NAVIGATING
+    node.grid.observe([(4.0, 3.0)], node.grid_origin, node.now)  # beside the leg: keep going
+    node._tick()
+    assert node.state == MissionState.NAVIGATING
+    node.grid.observe([(4.0, 0.1)], node.grid_origin, node.now)  # on the leg
+    node._tick()
+    assert node.state == MissionState.REPLANNING
+
+
+def test_detour_still_blocked_after_turning_replans_instead_of_waiting_forever():
+    node = close_obstacle_mission()
+    node.grid.observe([(1.5, 0.0)], node.grid_origin, node.now)
+    node._plan()
+    node._navigate()
+    node.yaw = node.setpoints[-1][3]
+    node.now = 1.1
+    node._navigate()  # aligned now, but the camera still sees something close
+    node.now = 4.0
+    node._navigate()
+    assert node.state == MissionState.NAVIGATING
+    node.now = 4.2
+    node._navigate()
+    assert node.state == MissionState.REPLANNING
+
+
+def test_sharp_turn_stops_and_faces_the_new_leg_before_flying_it():
+    # After a popup escape the drone faced away from its next leg and turned while flying it, into the wall.
+    node = mission_methods(grid=RollingGrid(size_m=20.0, inflation_m=0.5), destination=(-8.0, 0.0, -5.0),
+                           state=MissionState.PLANNING, stamps={"obstacle": 10.0, "depth": 10.0})
+    node.grid_origin = node.grid.origin_around(node.position[:2])
+    node._plan()
+    assert not node.align_detour
+    node._navigate()  # facing north, the leg goes south
+    assert node.setpoints[-1][:3] == node.position
+    node.yaw = node.setpoints[-1][3]
+    node._navigate()
+    node.now = 10.1
+    node._on_obstacle(SimpleNamespace(data=False))
+    node._navigate()
+    assert node.setpoints[-1][:2] == node.path[node.path_index]

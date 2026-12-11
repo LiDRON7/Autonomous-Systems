@@ -16,6 +16,8 @@ class RollingGrid:
     inflation_m: float = 1.0
     expiry_s: float = 2.0
     max_observations: int = 5000
+    # Points a cell needs in one frame to count. A stray stereo match is a single point; a real surface gives many.
+    min_points: int = 1
     occupied: dict[Cell, float] = field(default_factory=dict)
     observations: dict[Point, float] = field(default_factory=dict)
 
@@ -36,16 +38,26 @@ class RollingGrid:
         )
 
     def origin_around(self, center: Point) -> Point:
+        # Snapped to whole cells: a free-floating origin shifted every cell a little each tick, so the same obstacle
+        # fell in different cells and a path planned on one tick could cross an occupied cell on the next.
         half = self.width * self.resolution / 2.0
-        return center[0] - half, center[1] - half
+        return (
+            math.floor((center[0] - half) / self.resolution) * self.resolution,
+            math.floor((center[1] - half) / self.resolution) * self.resolution,
+        )
 
     def observe(self, points: list[Point], origin: Point, now_s: float) -> None:
-        for point in points:
-            # Preserve the measured world position: rounding before projection
-            # can move an obstacle into a different cell as the origin shifts.
-            if not (math.isfinite(point[0]) and math.isfinite(point[1])):
-                continue
-            self.observations[point] = now_s
+        if len(points):
+            new = np.asarray(points, dtype=float).reshape((-1, 2))
+            new = new[np.isfinite(new).all(axis=1)]
+            # One measured point per cell from each frame, kept as measured: rounding can move an obstacle into
+            # another cell as the origin shifts. A Pi frame of 4 700 points went over the cap every time and was
+            # thinned to this anyway, one point at a time in Python, 15 ms a frame.
+            cells = np.floor((new - origin) / self.resolution).astype(np.int64)
+            # One int key per cell: np.unique over rows sorted them as raw bytes, 4 ms a frame on the Pi.
+            _, first, counts = np.unique(cells[:, 0] * (1 << 32) + cells[:, 1], return_index=True, return_counts=True)
+            first = first[counts >= self.min_points]
+            self.observations.update(dict.fromkeys(map(tuple, new[first].tolist()), now_s))
         self.expire(now_s)
         if len(self.observations) > self.max_observations:
             # One frame shares a stamp, so a plain cut drops whatever comes late
@@ -57,10 +69,6 @@ class RollingGrid:
             self.observations = dict(newest[:self.max_observations])
         # Inflate each cell once, not each point: per point it was 5000 x 81 steps 25 times a second
         # and starved the Pi's mission loop down to 4 Hz in flight (2026-11-20 log).
-        cells: dict[Cell, float] = {}
-        for point, stamp in self.observations.items():
-            cell = self.to_cell(point, origin)
-            cells[cell] = max(stamp, cells.get(cell, stamp))
         radius = math.ceil(self.inflation_m / self.resolution)
         kernel = [
             (dx, dy)
@@ -71,9 +79,13 @@ class RollingGrid:
         width = self.width
         # Newest stamp per cell on a padded array, then the margin as a max filter: one numpy op per kernel offset.
         stamps = np.full((width + 2 * radius, width + 2 * radius), -np.inf)
-        for (x, y), stamp in cells.items():
-            if -radius <= x < width + radius and -radius <= y < width + radius:
-                stamps[x + radius, y + radius] = stamp
+        if self.observations:
+            # Same floor as to_cell, for every point at once: the per-point Python loop cost the Pi ~10 ms a tick.
+            points = np.array(list(self.observations), dtype=float)
+            cells = np.floor((points - origin) / self.resolution).astype(np.int64) + radius
+            inside = ((cells >= 0) & (cells < width + 2 * radius)).all(axis=1)
+            seen = np.fromiter(self.observations.values(), float, len(self.observations))
+            np.maximum.at(stamps, (cells[inside, 0], cells[inside, 1]), seen[inside])
         inflated = np.full((width, width), -np.inf)
         for dx, dy in kernel:
             np.maximum(inflated, stamps[radius - dx:radius - dx + width, radius - dy:radius - dy + width], out=inflated)

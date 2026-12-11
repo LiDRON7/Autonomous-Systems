@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 230" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+  <style>
+    .bg { fill: #ffffff; }
+    .box { fill: #f6f8fa; stroke: #d1d9e0; }
+    .t { fill: #1f2328; }
+    .muted { fill: #59636e; }
+    .num { fill: #0969da; }
+    .arrow { stroke: #8c959f; }
+    .arrowfill { fill: #8c959f; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #0d1117; }
+      .box { fill: #151b23; stroke: #3d444d; }
+      .t { fill: #e6edf3; }
+      .muted { fill: #9198a1; }
+      .num { fill: #4493f8; }
+      .arrow { stroke: #656c76; }
+      .arrowfill { fill: #656c76; }
+    }
+  </style>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowfill"/>
+    </marker>
+  </defs>
+  <rect class="bg" width="820" height="230"/>
+
+  <rect class="box" x="20" y="20" width="236" height="190" rx="10" stroke-width="1.5"/>
+  <text class="num" x="40" y="54" font-size="22" font-weight="700">1</text>
+  <text class="t" x="64" y="53" font-size="16" font-weight="600">Plan view</text>
+  <text class="t" x="40" y="90">Takeoff altitude</text>
+  <text class="muted" x="40" y="108">is the cruise height</text>
+  <text class="t" x="40" y="138">Last waypoint</text>
+  <text class="muted" x="40" y="156">is where it lands</text>
+  <text class="t" x="40" y="188" font-weight="600">Press Upload</text>
+
+  <line class="arrow" x1="262" y1="115" x2="286" y2="115" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect class="box" x="292" y="20" width="236" height="190" rx="10" stroke-width="1.5"/>
+  <text class="num" x="312" y="54" font-size="22" font-weight="700">2</text>
+  <text class="t" x="336" y="53" font-size="16" font-weight="600">Fly view, Actions</text>
+  <text class="t" x="312" y="90" font-weight="600">Start</text>
+  <text class="muted" x="312" y="110">reads the plan, runs the</text>
+  <text class="muted" x="312" y="128">preflight check, then arms</text>
+  <text class="muted" x="312" y="146">and takes off</text>
+  <text class="muted" x="312" y="188">If the check fails, QGC says why</text>
+
+  <line class="arrow" x1="534" y1="115" x2="558" y2="115" stroke-width="2" marker-end="url(#a)"/>
+
+  <rect class="box" x="564" y="20" width="236" height="190" rx="10" stroke-width="1.5"/>
+  <text class="num" x="584" y="54" font-size="22" font-weight="700">3</text>
+  <text class="t" x="608" y="53" font-size="16" font-weight="600">While it flies</text>
+  <text class="t" x="584" y="90" font-weight="600">Pause, Resume</text>
+  <text class="muted" x="584" y="108">hover, then carry on</text>
+  <text class="t" x="584" y="138" font-weight="600">Abort</text>
+  <text class="muted" x="584" y="156">land where it is</text>
+  <text class="t" x="584" y="186" font-weight="600">RTL <tspan class="muted" font-weight="400">PX4 flies it home</tspan></text>
+</svg>

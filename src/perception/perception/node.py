@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rcl_interfaces.msg import SetParametersResult
 from sensor_msgs.msg import Image, PointCloud2
@@ -58,18 +59,21 @@ class PerceptionNode(Node):
         self.landing_pub = self.create_publisher(String, "/landing/assessment", 10)
         self.ground_pub = self.create_publisher(PointCloud2, "/landing/ground_points", 10)
         self.non_ground_pub = self.create_publisher(PointCloud2, "/landing/non_ground_points", 10)
+        # Queue of 1: a slow LiDAR frame must not leave old depth images waiting for the obstacle check.
         self.create_subscription(
-            Image, str(self.get_parameter("depth_topic").value), self._on_depth, 10
+            Image, str(self.get_parameter("depth_topic").value), self._on_depth, 1
         )
         self.create_subscription(
-            PointCloud2, str(self.get_parameter("lidar_topic").value), self._on_lidar, 10
+            PointCloud2, str(self.get_parameter("lidar_topic").value), self._on_lidar, 1
         )
+
+    def _value(self, name: str, overrides: dict | None):
+        # Parameters about to be set are checked before they replace the current ones.
+        return overrides[name] if overrides and name in overrides else self.get_parameter(name).value
 
     def _landing_roi(self, overrides: dict | None = None) -> PassThroughBounds:
-        overrides = overrides or {}
-
         def value(name):
-            return overrides[name] if name in overrides else self.get_parameter(name).value
+            return self._value(name, overrides)
 
         bounds = {
             f"{axis}_{side}": float(value(f"roi.{axis}_{side}"))
@@ -85,14 +89,8 @@ class PerceptionNode(Node):
         return roi
 
     def _self_filter(self, overrides: dict | None = None) -> PassThroughBounds | None:
-        overrides = overrides or {}
-
         def value(name):
-            if name in overrides:
-                return overrides[name]
-            else:
-                parameter = self.get_parameter(name)
-                return parameter.value
+            return self._value(name, overrides)
 
         bounds = PassThroughBounds(**{
             f"{axis}_{side}": float(value(f"self_filter.{axis}_{side}"))
@@ -112,9 +110,9 @@ class PerceptionNode(Node):
     def _on_depth(self, msg: Image) -> None:
         encoding = msg.encoding.lower()
         if encoding in {"32fc1", "32fc"}:
-            image = np.frombuffer(msg.data, dtype=np.float32)
+            image, scale = np.frombuffer(msg.data, dtype=np.float32), 1.0
         elif encoding in {"16uc1", "mono16"}:
-            image = np.frombuffer(msg.data, dtype=np.uint16).astype(np.float32) / 1000.0
+            image, scale = np.frombuffer(msg.data, dtype=np.uint16), 0.001  # millimetres
         else:
             self.get_logger().warning(f"Unsupported depth encoding: {msg.encoding}")
             return
@@ -126,6 +124,7 @@ class PerceptionNode(Node):
             image[:expected].reshape((msg.height, msg.width)),
             float(self.get_parameter("obstacle_threshold_m").value),
             float(self.get_parameter("depth_roi_ratio").value),
+            scale,
         )
         distance = Float32(data=result.distance_m)
         detected = Bool(data=result.detected)
@@ -179,6 +178,8 @@ def main(args=None) -> None:
     node = PerceptionNode()
     try:
         rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass  # Ctrl-C or docker stop: ROS has already shut down, so exit quietly.
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        rclpy.try_shutdown()

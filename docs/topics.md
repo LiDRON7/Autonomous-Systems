@@ -10,7 +10,7 @@ Published by the [Sensor-Control-Data-Gathering](https://github.com/LiDRON7/Sens
 
 | Topic | Type | Sent by | Used by | For |
 | --- | --- | --- | --- | --- |
-| `/oakd/depth/image` | `sensor_msgs/Image` | `oak-d` | perception ([node.py](../src/perception/perception/node.py)), diagnostics | Closest obstacle straight ahead |
+| `/oakd/depth/image` | `sensor_msgs/Image` | `oak-d` | perception ([node.py](../src/perception/perception/node.py)) | Closest obstacle straight ahead |
 | `/oakd/depth/points` | `sensor_msgs/PointCloud2` | `oak-d` | mission ([mission_node.py](../src/navigation/navigation/mission_node.py)), diagnostics | Obstacle map for path planning |
 | `/lidar/points` | `sensor_msgs/PointCloud2` | `velodyne` | perception, diagnostics | Landing-zone check |
 
@@ -44,12 +44,12 @@ Only the mission node sends these. Nothing else commands PX4.
 
 | Topic | Type | Sent by | Used by | For |
 | --- | --- | --- | --- | --- |
-| `/perception/obstacle_detected` | `std_msgs/Bool` | perception | mission | Stop and replan |
+| `/perception/obstacle_detected` | `std_msgs/Bool` | perception | mission, diagnostics | Stop and replan |
 | `/perception/obstacle_distance` | `std_msgs/Float32` | perception | nobody yet | Closest depth, for monitoring |
 | `/landing/assessment` | `std_msgs/String` (JSON) | perception | mission | Is the landing spot safe, and why not |
 | `/landing/ground_points` | `sensor_msgs/PointCloud2` | perception | RViz | Ground the LiDAR found |
 | `/landing/non_ground_points` | `sensor_msgs/PointCloud2` | perception | RViz | Everything else |
-| `/autonomy/preflight_result` | `std_msgs/String` (JSON) | diagnostics | mission | Each requested check's `success` and `checked_at_s` (ROS clock seconds); volatile, not replayed to late subscribers |
+| `/autonomy/preflight_result` | `std_msgs/String` (JSON) | diagnostics | mission | Each requested check's `success` and `checked_at_s` (ROS clock seconds), plus `failed_checks` when it failed and `authorization_token` when it came from `/autonomy/start_preflight`. Volatile, not replayed to late subscribers |
 
 ## For the operator
 
@@ -58,6 +58,7 @@ Topics published by the mission node, to watch from the laptop or RViz:
 | Topic | Type | Shows |
 | --- | --- | --- |
 | `/autonomy/state` | `std_msgs/String` | Current mission state, like `NAVIGATING` |
+| `/autonomy/status` | `std_msgs/String` (JSON) | State, why it changed and `INFO` or `WARNING`, like `{"state": "HOLD", "reason": "obstacle detected", "severity": "WARNING"}`. Latched, so a late subscriber gets the last one (#142) |
 | `/autonomy/path` | `nav_msgs/Path` | The planned path |
 | `/autonomy/occupancy_grid` | `nav_msgs/OccupancyGrid` | The obstacle map |
 
@@ -69,7 +70,11 @@ Services, called from the laptop:
 | `/autonomy/set_local_destination` | `interfaces/SetLocalDestination` | Sets a north/east/down goal. The drone never flies below cruise height on the way; `down` only raises it |
 | `/autonomy/set_gps_destination` | `interfaces/SetGpsDestination` | Sets a latitude/longitude/altitude goal; `use_cruise_altitude=true` ignores altitude and uses configured cruise height above takeoff (#141) |
 | `/autonomy/enable` | `std_srvs/SetBool` | Starts (`true`) only with a passing check in the last 30 seconds, or holds (`false`) the mission; HOLD resume does not require a new disarmed check |
-| `/autonomy/abort` | `std_srvs/Trigger` | Lands now |
+| `/autonomy/resume` | `std_srvs/Trigger` | Continues a mission in HOLD. Start can't resume one |
+| `/autonomy/prepare_start` | `std_srvs/Trigger` | Start from QGC, step 1: returns a one-use token in `message`, good for 30 seconds |
+| `/autonomy/start_preflight` | `interfaces/StartPreflight` | Step 2: the preflight check for that token (diagnostics node) |
+| `/autonomy/start` | `interfaces/StartMission` | Step 3: starts only if that token's check passed. The QGC bridge makes all three calls (#139) |
+| `/autonomy/abort` | `std_srvs/Trigger` | Lands now. With no mission running it cancels a pending Start token |
 
 With `require_lidar: false` (the flight test), the mission and the preflight check ignore `/lidar/points` and `/landing/assessment`.
 

@@ -17,20 +17,20 @@ def generate_launch_description():
             executable="perception_node",
             name="perception",
             parameters=config,
-            output="screen",
+            output="both",
         ),
         Node(
             package="navigation",
             executable="mission_node",
             name="mission",
             parameters=config,
-            output="screen",
+            output="both",
         ),
         Node(
             package="navigation",
             executable="diagnostics_node",
             name="diagnostics",
             parameters=config,
-            output="screen",
+            output="both",
         ),
     ])
