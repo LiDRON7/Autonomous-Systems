@@ -41,7 +41,7 @@ docker exec lidron_autonomy bash -c "
 Without ROS, the tests that don't need it run with numpy, scipy and pytest (the ROS ones are skipped):
 
 ```bash
-PYTHONPATH=src/navigation:src/perception uv run --with pytest --with numpy --with scipy python -m pytest src
+PYTHONPATH=src/navigation:src/perception uv run --with pytest --with numpy --with scipy --with pyyaml python -m pytest src
 ```
 
 ## Troubleshooting
